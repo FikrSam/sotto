@@ -1,0 +1,386 @@
+import AppKit
+import AVFoundation
+import OSLog
+import ServiceManagement
+
+/// Diagnostics: `log stream --predicate 'subsystem == "app.sotto.mac"'`.
+/// Logs lengths, levels and errors only, never what was said.
+private let log = Logger(subsystem: "app.sotto.mac", category: "dictation")
+
+struct HistoryItem: Codable, Identifiable, Equatable {
+    var id = UUID()
+    let date: Date
+    let text: String
+    var seconds: Double? = nil
+
+    var words: Int { text.split(whereSeparator: \.isWhitespace).count }
+}
+
+enum Phase: Equatable {
+    case idle
+    case recording(locked: Bool)
+    case transcribing
+    case message(String)
+}
+
+@MainActor
+final class AppState: ObservableObject {
+    static let shared = AppState()
+
+    @Published var phase: Phase = .idle {
+        didSet { phase == .idle ? pill.hide() : pill.show() }
+    }
+    @Published var level: CGFloat = 0
+    @Published var history: [HistoryItem] = [] { didSet { stats = Stats(history: history) } }
+    @Published private(set) var stats = Stats()
+    @Published var vocabulary: [String] = [] { didSet { save(vocabulary, to: "vocabulary.json") } }
+    @Published private(set) var provider: Provider = .onDevice
+    @Published private(set) var keys: [Provider: String] = [:]
+    @Published private(set) var onDeviceState: OnDevice.ModelState = .unsupported
+    @Published private(set) var onDeviceError: String?
+    @Published private(set) var micGranted = false
+    @Published private(set) var accessibilityGranted = false
+    @Published var fnReady = Prefs.bool(Prefs.fnReady) {
+        didSet { UserDefaults.standard.set(fnReady, forKey: Prefs.fnReady) }
+    }
+
+    var talkKey: TalkKey { Prefs.currentTalkKey }
+    var isReady: Bool { engineReady && micGranted && accessibilityGranted && (talkKey != .fn || fnReady) }
+    var setupTotal: Int { talkKey == .fn ? 4 : 3 }
+    var setupRemaining: Int {
+        [engineReady, micGranted, accessibilityGranted, talkKey != .fn || fnReady].filter { !$0 }.count
+    }
+
+    /// The chosen provider can transcribe right now.
+    var engineReady: Bool { ready(provider) }
+
+    func ready(_ p: Provider) -> Bool {
+        p.needsKey ? hasKey(p) : onDeviceState == .installed
+    }
+
+    func hasKey(_ p: Provider) -> Bool { !(keys[p] ?? "").isEmpty }
+
+    /// Cloud failed or has no key: use the on-device model instead.
+    var canFallBack: Bool {
+        provider != .onDevice && Prefs.bool(Prefs.fallback) && onDeviceState == .installed
+    }
+
+    private lazy var pill = PillController(state: self)
+    private let recorder = AudioRecorder()
+    private let hotkey = HotkeyMonitor()
+    private var meter: Timer?
+    private var permissionTimer: Timer?
+    private var pressedAt: Date?
+    private var lastTapAt: Date?
+    private var peak: CGFloat = 0
+    private var messageTask: Task<Void, Never>?
+    /// `--args -demo YES`: sample history for previewing the design. Never saved.
+    private var demo = false
+
+    private let maxSeconds: TimeInterval = 10 * 60
+
+    // MARK: Lifecycle
+
+    func boot() {
+        Prefs.registerDefaults()
+        demo = UserDefaults.standard.bool(forKey: "demo")
+        history = demo ? Self.demoHistory() : (load("history.json") ?? [])
+        vocabulary = load("vocabulary.json") ?? []
+        provider = Provider(rawValue: Prefs.string(Prefs.provider)) ?? .onDevice
+        for p in Provider.allCases where p.needsKey {
+            keys[p] = Keychain.read(p.keychainAccount) ?? ""
+        }
+        fnReady = Prefs.bool(Prefs.fnReady)
+
+        hotkey.onDown = { [weak self] in self?.keyDown() }
+        hotkey.onUp = { [weak self] in self?.keyUp() }
+        hotkey.onOtherKey = { [weak self] code in self?.otherKey(code) }
+        hotkey.start(key: talkKey)
+
+        refreshPermissions()
+        permissionTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshPermissions() }
+        }
+
+        Task {
+            await refreshOnDevice()
+            if !isReady { MainWindowController.shared.show() }
+        }
+    }
+
+    // MARK: Engine
+
+    func selectProvider(_ p: Provider) {
+        provider = p
+        UserDefaults.standard.set(p.rawValue, forKey: Prefs.provider)
+    }
+
+    func refreshOnDevice() async {
+        guard onDeviceState != .downloading else { return }
+        onDeviceState = await OnDevice.modelState(language: Prefs.string(Prefs.language))
+    }
+
+    /// One-time download of Apple's speech model. Started by the user.
+    func downloadOnDeviceModel() {
+        onDeviceError = nil
+        onDeviceState = .downloading
+        Task {
+            do {
+                try await OnDevice.download(language: Prefs.string(Prefs.language))
+            } catch {
+                onDeviceError = error.localizedDescription
+            }
+            onDeviceState = .missing // let refresh read the real state
+            await refreshOnDevice()
+        }
+    }
+
+    func setKey(_ key: String, for p: Provider) {
+        let clean = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        keys[p] = clean
+        Keychain.save(clean, account: p.keychainAccount)
+    }
+
+    func verifyKey(for p: Provider) async -> String? {
+        guard hasKey(p) else { return "No key" }
+        do { try await Engine.verify(p, key: keys[p] ?? ""); return nil }
+        catch { return error.localizedDescription }
+    }
+
+    func refreshPermissions() {
+        let ax = Permissions.accessibility
+        if ax && !accessibilityGranted {
+            hotkey.start(key: talkKey) // monitors only receive keys once trusted
+        }
+        accessibilityGranted = ax
+        micGranted = Permissions.microphone == .authorized
+    }
+
+    func setTalkKey(_ key: TalkKey) {
+        UserDefaults.standard.set(key.rawValue, forKey: Prefs.talkKey)
+        hotkey.start(key: key)
+        objectWillChange.send()
+    }
+
+    func requestMicrophone() {
+        Permissions.requestMicrophone { [weak self] _ in self?.refreshPermissions() }
+    }
+
+    var launchAtLogin: Bool {
+        get { SMAppService.mainApp.status == .enabled }
+        set {
+            try? newValue ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
+            objectWillChange.send()
+        }
+    }
+
+    // MARK: Talk key
+
+    private func keyDown() {
+        switch phase {
+        case .recording(locked: true):
+            finish()
+            return
+        case .transcribing:
+            return
+        default:
+            break
+        }
+        guard engineReady || canFallBack else {
+            MainWindowController.shared.show()
+            return flash(provider.needsKey ? "Add your \(provider.name) key" : "Download the speech model")
+        }
+        guard micGranted else {
+            requestMicrophone()
+            return flash("Allow the microphone")
+        }
+        start()
+        pressedAt = Date()
+    }
+
+    private func keyUp() {
+        guard case .recording(locked: false) = phase, let pressedAt else { return }
+        if Date().timeIntervalSince(pressedAt) >= 0.3 {
+            finish()
+            return
+        }
+        // A quick tap. Two in a row locks recording on (hands-free).
+        if Prefs.bool(Prefs.handsFree), let last = lastTapAt, Date().timeIntervalSince(last) < 0.5 {
+            lastTapAt = nil
+            phase = .recording(locked: true)
+        } else {
+            lastTapAt = Date()
+            stopMeter()
+            recorder.cancel()
+            phase = .idle
+        }
+    }
+
+    private func otherKey(_ code: UInt16) {
+        guard case .recording(let locked) = phase else { return }
+        if code == 53 { // Escape
+            cancel()
+            flash("Cancelled")
+        } else if !locked {
+            cancel() // the talk key was part of a shortcut
+        }
+    }
+
+    // MARK: Recording
+
+    private func start() {
+        messageTask?.cancel()
+        do { try recorder.start() } catch { return flash("Microphone unavailable") }
+        peak = 0
+        level = 0
+        phase = .recording(locked: false)
+        if Prefs.bool(Prefs.sounds) { play("Tink") }
+        meter = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+    }
+
+    private func tick() {
+        let now = recorder.level()
+        level = level * 0.55 + now * 0.45
+        peak = max(peak, now)
+        if recorder.duration > maxSeconds { finish() }
+    }
+
+    private func stopMeter() {
+        meter?.invalidate()
+        meter = nil
+        level = 0
+    }
+
+    private func cancel() {
+        stopMeter()
+        recorder.cancel()
+        phase = .idle
+    }
+
+    private func finish() {
+        stopMeter()
+        guard let take = recorder.stop() else { phase = .idle; return }
+        log.info("take: \(take.duration, format: .fixed(precision: 2))s, peak \(Double(self.peak), format: .fixed(precision: 2))")
+        // peak is 0...1 from -50...-5 dB; 0.12 ≈ -45 dB, below which it's silence.
+        guard take.duration > 0.25, peak > 0.12 else {
+            log.info("dropped: too short or too quiet")
+            try? FileManager.default.removeItem(at: take.url)
+            return flash("Didn't catch that")
+        }
+        if Prefs.bool(Prefs.sounds) { play("Pop") }
+        phase = .transcribing
+        let quiet = peak < 0.3
+        Task { await process(take, quiet: quiet) }
+    }
+
+    private func process(_ take: AudioRecorder.Take, quiet: Bool) async {
+        defer { try? FileManager.default.removeItem(at: take.url) }
+        let language = Prefs.string(Prefs.language)
+        do {
+            var raw: String
+            if engineReady {
+                do {
+                    raw = try await Engine.transcribe(provider, key: keys[provider] ?? "", audio: take.url,
+                                                      language: language, vocabulary: vocabulary)
+                } catch where canFallBack {
+                    // Offline, rate-limited or a bad key: the Mac can still do it.
+                    log.error("\(self.provider.rawValue) failed, falling back: \(error.localizedDescription)")
+                    raw = try await OnDevice.transcribe(take.url, language: language, vocabulary: vocabulary)
+                }
+            } else {
+                raw = try await OnDevice.transcribe(take.url, language: language, vocabulary: vocabulary)
+            }
+            raw = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            log.info("\(self.provider.rawValue): \(raw.count) characters")
+            guard !raw.isEmpty, !(quiet && Self.isHallucination(raw)) else {
+                return flash("Didn't catch that")
+            }
+            var text = raw
+            if Prefs.bool(Prefs.polish), raw.split(separator: " ").count > 2,
+               let cleaned = await Polish.run(raw, provider: provider, groqKey: keys[.groq] ?? "",
+                                              style: Prefs.currentStyle, vocabulary: vocabulary) {
+                text = cleaned
+            }
+            phase = .idle
+            Paster.paste(text)
+            remember(text, seconds: take.duration)
+        } catch {
+            log.error("transcription failed: \(error.localizedDescription)")
+            flash(error.localizedDescription)
+        }
+    }
+
+    /// Whisper's habit of inventing these on near-silence.
+    private static func isHallucination(_ text: String) -> Bool {
+        let t = text.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
+        return ["thank you", "thanks for watching", "you", "bye", "thank you for watching"].contains(t)
+    }
+
+    private func flash(_ message: String) {
+        phase = .message(message)
+        messageTask?.cancel()
+        messageTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.8))
+            guard !Task.isCancelled, let self, self.phase == .message(message) else { return }
+            self.phase = .idle
+        }
+    }
+
+    private func play(_ name: String) {
+        guard let sound = NSSound(named: NSSound.Name(name))?.copy() as? NSSound else { return }
+        sound.volume = 0.25
+        sound.play()
+    }
+
+    // MARK: History & storage
+
+    private func remember(_ text: String, seconds: Double) {
+        history.insert(HistoryItem(date: Date(), text: text, seconds: seconds), at: 0)
+        if history.count > 5000 { history.removeLast(history.count - 5000) }
+        if !demo { save(history, to: "history.json") }
+    }
+
+    func clearHistory() {
+        history = []
+        if !demo { save(history, to: "history.json") }
+    }
+
+    private static func demoHistory() -> [HistoryItem] {
+        let lines = [
+            "Can you move our sync to Thursday at three? Tuesday is packed for me.",
+            "Refactor the paste helper so it restores the clipboard even when the target app is slow.",
+            "Thanks for the notes. I'll send the draft over tonight.",
+            "Add a hover state to the history rows and keep the copy button subtle.",
+        ]
+        var items: [HistoryItem] = []
+        for day in 0..<30 where day % 7 != 5 && day % 11 != 3 {
+            let count = 1 + (day * 7 % 5)
+            for n in 0..<count {
+                let date = Date().addingTimeInterval(-Double(day) * 86_400 - Double(n) * 2_400 - 600)
+                let text = String(repeating: lines[(day + n) % lines.count] + " ", count: 1 + (day + n) % 3)
+                    .trimmingCharacters(in: .whitespaces)
+                items.append(HistoryItem(date: date, text: text, seconds: Double(text.split(separator: " ").count) / 2.4))
+            }
+        }
+        return items.sorted { $0.date > $1.date }
+    }
+
+    private static let folder: URL = {
+        let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Sotto", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }()
+
+    private func load<T: Decodable>(_ name: String) -> T? {
+        guard let data = try? Data(contentsOf: Self.folder.appendingPathComponent(name)) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: data)
+    }
+
+    private func save<T: Encodable>(_ value: T, to name: String) {
+        guard let data = try? JSONEncoder().encode(value) else { return }
+        try? data.write(to: Self.folder.appendingPathComponent(name), options: .atomic)
+    }
+}
