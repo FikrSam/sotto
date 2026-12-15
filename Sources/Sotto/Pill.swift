@@ -45,24 +45,8 @@ final class PillController {
     }
 }
 
-/// Pill experiments (branch experiment/pill-3d). Picked in Settings.
-enum PillLook: String, CaseIterable, Identifiable {
-    case flat, raised, glass
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .flat: return "Flat"
-        case .raised: return "Raised"
-        case .glass: return "Glass"
-        }
-    }
-}
-
 struct PillView: View {
     @EnvironmentObject var app: AppState
-    @AppStorage(Prefs.pillLook) private var lookRaw = PillLook.raised.rawValue
-
-    private var look: PillLook { PillLook(rawValue: lookRaw) ?? .raised }
 
     var body: some View {
         ZStack {
@@ -70,7 +54,7 @@ struct PillView: View {
                 HStack(spacing: 10) { content }
                     .padding(.horizontal, 18)
                     .frame(height: 40)
-                    .background { PillSurface(look: look) }
+                    .background { PillSurface() }
                     .transition(.scale(scale: 0.85).combined(with: .opacity))
             }
         }
@@ -82,13 +66,13 @@ struct PillView: View {
     @ViewBuilder private var content: some View {
         switch app.phase {
         case .recording(let locked):
-            Waveform(level: app.level, thinking: false, embossed: look != .flat)
+            Waveform(level: app.level, thinking: false)
             if locked {
                 Icon("lock-keyhole-minimalistic", size: 13)
                     .foregroundStyle(Color.cream.opacity(0.6))
             }
         case .transcribing:
-            Waveform(level: 0, thinking: true, embossed: look != .flat)
+            Waveform(level: 0, thinking: true)
         case .message(let text):
             Text(text)
                 .font(.system(size: 13, weight: .medium))
@@ -100,57 +84,25 @@ struct PillView: View {
     }
 }
 
-/// The pill's body in each look.
+/// The pill's body: raised, lit from above. A lighter top, a darker bottom,
+/// a light top edge and a shaded bottom edge, on a tight + a soft shadow.
 private struct PillSurface: View {
-    let look: PillLook
-
     var body: some View {
-        switch look {
-        case .flat:
-            // No border at all: just ink and a soft shadow.
-            Capsule()
-                .fill(Color.ink)
-                .shadow(color: .black.opacity(0.3), radius: 14, y: 6)
-
-        case .raised:
-            // Lit from above: lighter top, darker bottom, a light top edge and
-            // a shaded bottom edge, sitting on a tight + a soft shadow.
-            Capsule()
-                .fill(LinearGradient(colors: [Color(white: 0.21), Color.ink, Color(white: 0.04)],
-                                     startPoint: .top, endPoint: .bottom))
-                .overlay {
-                    Capsule()
-                        .strokeBorder(LinearGradient(colors: [.white.opacity(0.28), .white.opacity(0)],
-                                                     startPoint: .top, endPoint: .center), lineWidth: 1)
-                }
-                .overlay {
-                    Capsule()
-                        .strokeBorder(LinearGradient(colors: [.black.opacity(0), .black.opacity(0.55)],
-                                                     startPoint: .center, endPoint: .bottom), lineWidth: 1)
-                }
-                .shadow(color: .black.opacity(0.4), radius: 1.5, y: 1.5)
-                .shadow(color: .black.opacity(0.3), radius: 16, y: 10)
-
-        case .glass:
-            // Dark frosted glass with a sheen across the top half.
-            ZStack {
-                Capsule().fill(.ultraThinMaterial)
-                Capsule().fill(Color.ink.opacity(0.6))
+        Capsule()
+            .fill(LinearGradient(colors: [Color(white: 0.21), Color.ink, Color(white: 0.04)],
+                                 startPoint: .top, endPoint: .bottom))
+            .overlay {
                 Capsule()
-                    .fill(LinearGradient(colors: [.white.opacity(0.18), .white.opacity(0)],
-                                         startPoint: .top, endPoint: .center))
-                    .padding(.horizontal, 8)
-                    .padding(.top, 1.5)
-                    .padding(.bottom, 14)
+                    .strokeBorder(LinearGradient(colors: [.white.opacity(0.28), .white.opacity(0)],
+                                                 startPoint: .top, endPoint: .center), lineWidth: 1)
             }
             .overlay {
                 Capsule()
-                    .strokeBorder(LinearGradient(colors: [.white.opacity(0.4), .white.opacity(0.06)],
-                                                 startPoint: .top, endPoint: .bottom), lineWidth: 0.75)
+                    .strokeBorder(LinearGradient(colors: [.black.opacity(0), .black.opacity(0.55)],
+                                                 startPoint: .center, endPoint: .bottom), lineWidth: 1)
             }
-            .shadow(color: .black.opacity(0.35), radius: 2, y: 1.5)
-            .shadow(color: .black.opacity(0.25), radius: 18, y: 10)
-        }
+            .shadow(color: .black.opacity(0.4), radius: 1.5, y: 1.5)
+            .shadow(color: .black.opacity(0.3), radius: 16, y: 10)
     }
 }
 
@@ -158,14 +110,10 @@ private struct PillSurface: View {
 private struct Waveform: View {
     let level: CGFloat
     let thinking: Bool
-    var embossed = false
 
-    private var ink: AnyShapeStyle {
-        embossed
-            ? AnyShapeStyle(LinearGradient(colors: [Color.cream, Color.cream.opacity(0.78)],
-                                           startPoint: .top, endPoint: .bottom))
-            : AnyShapeStyle(Color.cream)
-    }
+    /// Slightly embossed, to sit on the raised surface.
+    private let ink = LinearGradient(colors: [Color.cream, Color.cream.opacity(0.78)],
+                                     startPoint: .top, endPoint: .bottom)
 
     var body: some View {
         TimelineView(.animation) { context in
@@ -183,8 +131,8 @@ private struct Waveform: View {
                     .padding(.leading, 1.5)
             }
             .frame(height: 22)
-            // Embossed: the bars sit slightly raised off the surface.
-            .shadow(color: .black.opacity(embossed ? 0.55 : 0), radius: 0.6, y: 0.8)
+            // The bars sit slightly raised off the surface.
+            .shadow(color: .black.opacity(0.55), radius: 0.6, y: 0.8)
         }
     }
 

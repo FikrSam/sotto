@@ -76,7 +76,7 @@ final class AppState: ObservableObject {
     private var messageTask: Task<Void, Never>?
     /// `--args -demo YES`: sample history for previewing the design. Never saved.
     private var demo = false
-    /// Showing the pill without recording (Settings → Preview).
+    /// Showing the pill without recording (`--args -pillHold YES`).
     private var previewing = false
 
     private let maxSeconds: TimeInterval = 10 * 60
@@ -233,7 +233,7 @@ final class AppState: ObservableObject {
     // MARK: Pill preview
 
     /// Plays the pill with a fake voice: listening, then writing.
-    /// `hold` keeps it listening (for screenshots: `--args -pillHold YES`).
+    /// `hold` keeps it listening, for design checks (`--args -pillHold YES`).
     func previewPill(hold: Bool = false) {
         guard phase == .idle, !previewing else { return }
         previewing = true

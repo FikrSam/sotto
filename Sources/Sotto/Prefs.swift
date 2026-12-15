@@ -87,7 +87,6 @@ enum Prefs {
     static let fnReady = "fnReady"
     static let provider = "provider"
     static let fallback = "fallbackOnDevice"
-    static let pillLook = "pillLook"
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
