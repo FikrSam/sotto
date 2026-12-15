@@ -67,6 +67,14 @@ struct PillView: View {
         switch app.phase {
         case .recording(let locked):
             Waveform(level: app.level, thinking: false)
+            if !app.liveText.isEmpty { // only with "Show words while speaking" on
+                Text(app.liveText)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color.cream.opacity(0.85))
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                    .frame(maxWidth: 180, alignment: .trailing)
+            }
             if locked {
                 Icon("lock", size: 13)
                     .foregroundStyle(Color.cream.opacity(0.6))

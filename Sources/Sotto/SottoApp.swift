@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import SwiftUI
 
 @main
@@ -61,6 +62,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     } catch {
                         report += "polish error: \(error.localizedDescription)\n"
                     }
+                }
+                try? report.write(toFile: output, atomically: true, encoding: .utf8)
+                NSApp.terminate(nil)
+            }
+            return
+        }
+        // `--args -recorderTest out.txt [-liveClip in.wav]`: checks pre-roll and live words.
+        if let output = UserDefaults.standard.string(forKey: "recorderTest") {
+            Task { @MainActor in
+                var report = ""
+                let recorder = AudioRecorder()
+                do {
+                    try recorder.warmUp()
+                    try await Task.sleep(for: .seconds(1.2))
+                    try recorder.start()
+                    try await Task.sleep(for: .seconds(1.0))
+                    if let take = recorder.stop() {
+                        let file = try AVAudioFile(forReading: take.url)
+                        report += "take: \(String(format: "%.2f", take.duration))s (1.0s recorded + pre-roll), "
+                        report += "\(file.fileFormat.sampleRate) Hz, \(file.fileFormat.channelCount) ch\n"
+                        try? FileManager.default.removeItem(at: take.url)
+                    }
+                    report += "warm after stop: \(recorder.isWarm)\n"
+                } catch { report += "recorder error: \(error.localizedDescription)\n" }
+
+                if #available(macOS 26, *), let clip = UserDefaults.standard.string(forKey: "liveClip") {
+                    var seen: [String] = []
+                    if let live = await LiveTranscriber.start(language: "en", onText: { seen.append($0) }) {
+                        let file = try? AVAudioFile(forReading: URL(fileURLWithPath: clip),
+                                                    commonFormat: .pcmFormatInt16, interleaved: true)
+                        while let file, let chunk = AVAudioPCMBuffer(pcmFormat: AudioRecorder.format, frameCapacity: 1600),
+                              (try? file.read(into: chunk, frameCount: 1600)) != nil, chunk.frameLength > 0 {
+                            live.feed(chunk)
+                            try? await Task.sleep(for: .milliseconds(100)) // real time
+                        }
+                        try? await Task.sleep(for: .seconds(1.5))
+                        live.stop()
+                        report += "live updates: \(seen.count)\nlive first: \(seen.first ?? "")\nlive last: \(seen.last ?? "")\n"
+                    } else { report += "live: unavailable\n" }
                 }
                 try? report.write(toFile: output, atomically: true, encoding: .utf8)
                 NSApp.terminate(nil)

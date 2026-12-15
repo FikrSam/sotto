@@ -326,7 +326,7 @@ private struct HistoryRow: View {
             }
             .padding(.vertical, 14)
             .padding(.horizontal, 14)
-            .background(RoundedRectangle(cornerRadius: Radius.inner)
+            .background(RoundedRectangle(cornerRadius: Radius.inner, style: .circular)
                 .fill(hover ? Color.primary.opacity(0.04) : .clear))
             .contentShape(Rectangle())
         }
@@ -567,6 +567,7 @@ struct SettingsPage: View {
     @EnvironmentObject var app: AppState
     @AppStorage(Prefs.handsFree) private var handsFree = true
     @AppStorage(Prefs.sounds) private var sounds = true
+    @AppStorage(Prefs.liveWords) private var liveWords = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -587,6 +588,17 @@ struct SettingsPage: View {
                 RowDivider()
                 CardRow(title: "Sounds", info: "A soft tick when Sotto starts and stops listening.") {
                     Toggle("", isOn: $sounds).labelsHidden().toggleStyle(.switch)
+                }
+                RowDivider()
+                CardRow(title: "Instant start", info: "Keeps the microphone ready while Sotto runs, so it starts listening the moment you press the key. macOS shows the orange mic dot the whole time. When off, the mic opens on your key press and stays ready for 30 seconds after you finish.") {
+                    Toggle("", isOn: Binding(get: { Prefs.bool(Prefs.instantStart) },
+                                             set: { app.setInstantStart($0) }))
+                        .labelsHidden().toggleStyle(.switch)
+                }
+                RowDivider()
+                CardRow(title: "Show words while speaking", info: "Shows what you're saying in the pill as you talk, using the on-device speech model. Off keeps the pill to just the waveform.") {
+                    Toggle("", isOn: $liveWords).labelsHidden().toggleStyle(.switch)
+                        .disabled(app.onDeviceState != .installed)
                 }
             }
 

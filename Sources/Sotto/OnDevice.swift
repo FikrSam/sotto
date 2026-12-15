@@ -108,3 +108,85 @@ enum OnDevicePolish {
         return response.content
     }
 }
+
+/// Optional live words in the pill (Settings → Show words while speaking).
+/// Streams the recorder's audio into the on-device model while you talk.
+/// Display only: the pasted text still comes from the full transcription.
+@available(macOS 26, *)
+final class LiveTranscriber {
+    private var continuation: AsyncStream<AnalyzerInput>.Continuation?
+    private var analyzer: SpeechAnalyzer?
+    private var reader: Task<Void, Never>?
+
+    /// Returns nil if the model or language isn't available.
+    static func start(language: String, onText: @escaping @MainActor (String) -> Void) async -> LiveTranscriber? {
+        let wanted = language == "auto" ? Locale.current : Locale(identifier: language)
+        guard let locale = await DictationTranscriber.supportedLocale(equivalentTo: wanted) else { return nil }
+        let module = DictationTranscriber(locale: locale, contentHints: [.shortForm], transcriptionOptions: [.punctuation],
+                                          reportingOptions: [.volatileResults], attributeOptions: [])
+        guard await AssetInventory.status(forModules: [module]) == .installed else { return nil }
+
+        let live = LiveTranscriber()
+        let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
+        live.continuation = continuation
+        live.reader = Task {
+            var finals = ""
+            do {
+                for try await result in module.results {
+                    let text = String(result.text.characters)
+                    if result.isFinal { finals += text }
+                    let shown = result.isFinal ? finals : finals + text
+                    await onText(shown.trimmingCharacters(in: .whitespaces))
+                }
+            } catch {}
+        }
+        let analyzer = SpeechAnalyzer(modules: [module])
+        live.analyzer = analyzer
+        do { try await analyzer.start(inputSequence: stream) } catch { return nil }
+        return live
+    }
+
+    /// Called from the audio thread.
+    func feed(_ buffer: AVAudioPCMBuffer) {
+        continuation?.yield(AnalyzerInput(buffer: buffer))
+    }
+
+    func stop() {
+        continuation?.finish()
+        continuation = nil
+        let analyzer = analyzer
+        let reader = reader
+        Task {
+            await analyzer?.cancelAndFinishNow()
+            reader?.cancel()
+        }
+    }
+}
+
+/// Hands audio to the live transcriber, holding chunks until it's ready so
+/// the first words aren't lost while it starts. Thread-safe.
+final class LiveFeed {
+    private let lock = NSLock()
+    private var sink: ((AVAudioPCMBuffer) -> Void)?
+    private var pending: [AVAudioPCMBuffer] = []
+
+    func push(_ buffer: AVAudioPCMBuffer) {
+        lock.lock()
+        if let sink {
+            lock.unlock()
+            sink(buffer)
+        } else {
+            pending.append(buffer)
+            lock.unlock()
+        }
+    }
+
+    func attach(_ newSink: @escaping (AVAudioPCMBuffer) -> Void) {
+        lock.lock()
+        sink = newSink
+        let backlog = pending
+        pending.removeAll()
+        lock.unlock()
+        backlog.forEach(newSink)
+    }
+}

@@ -31,6 +31,8 @@ final class AppState: ObservableObject {
         didSet { phase == .idle ? pill.hide() : pill.show() }
     }
     @Published var level: CGFloat = 0
+    /// Words so far, when "Show words while speaking" is on.
+    @Published private(set) var liveText = ""
     @Published var history: [HistoryItem] = [] { didSet { stats = Stats(history: history) } }
     @Published private(set) var stats = Stats()
     @Published var vocabulary: [String] = [] { didSet { save(vocabulary, to: "vocabulary.json") } }
@@ -74,6 +76,7 @@ final class AppState: ObservableObject {
     private var lastTapAt: Date?
     private var peak: CGFloat = 0
     private var messageTask: Task<Void, Never>?
+    private var stopLive: (() -> Void)?
     /// `--args -demo YES`: sample history for previewing the design. Never saved.
     private var demo = false
     /// Showing the pill without recording (`--args -pillHold YES`).
@@ -93,6 +96,8 @@ final class AppState: ObservableObject {
             keys[p] = Keychain.read(p.keychainAccount) ?? ""
         }
         fnReady = Prefs.bool(Prefs.fnReady)
+
+        recorder.alwaysWarm = Prefs.bool(Prefs.instantStart)
 
         hotkey.onDown = { [weak self] in self?.keyDown() }
         hotkey.onUp = { [weak self] in self?.keyUp() }
@@ -159,6 +164,13 @@ final class AppState: ObservableObject {
         micGranted = Permissions.microphone == .authorized
     }
 
+    /// Keep the mic open while Sotto runs, for zero-delay starts.
+    func setInstantStart(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: Prefs.instantStart)
+        recorder.alwaysWarm = on
+        objectWillChange.send()
+    }
+
     func setTalkKey(_ key: TalkKey) {
         UserDefaults.standard.set(key.rawValue, forKey: Prefs.talkKey)
         hotkey.start(key: key)
@@ -215,6 +227,7 @@ final class AppState: ObservableObject {
         } else {
             lastTapAt = Date()
             stopMeter()
+            endLive()
             recorder.cancel()
             phase = .idle
         }
@@ -259,7 +272,11 @@ final class AppState: ObservableObject {
 
     private func start() {
         messageTask?.cancel()
-        do { try recorder.start() } catch { return flash("Microphone unavailable") }
+        beginLive() // before the recorder, so it sees the pre-roll too
+        do { try recorder.start() } catch {
+            endLive()
+            return flash("Microphone unavailable")
+        }
         peak = 0
         level = 0
         phase = .recording(locked: false)
@@ -267,6 +284,34 @@ final class AppState: ObservableObject {
         meter = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
+    }
+
+    // MARK: Live words (optional)
+
+    private func beginLive() {
+        liveText = ""
+        guard Prefs.bool(Prefs.liveWords), onDeviceState == .installed, #available(macOS 26, *) else {
+            recorder.onBuffer = nil
+            return
+        }
+        let feed = LiveFeed()
+        recorder.onBuffer = { feed.push($0) }
+        Task { [weak self] in
+            let live = await LiveTranscriber.start(language: Prefs.string(Prefs.language)) { [weak self] text in
+                if case .recording = self?.phase { self?.liveText = text }
+            }
+            guard let live else { return }
+            guard let self, case .recording = self.phase else { live.stop(); return }
+            feed.attach { live.feed($0) }
+            self.stopLive = { live.stop() }
+        }
+    }
+
+    private func endLive() {
+        recorder.onBuffer = nil
+        stopLive?()
+        stopLive = nil
+        liveText = ""
     }
 
     private func tick() {
@@ -284,12 +329,14 @@ final class AppState: ObservableObject {
 
     private func cancel() {
         stopMeter()
+        endLive()
         recorder.cancel()
         phase = .idle
     }
 
     private func finish() {
         stopMeter()
+        endLive()
         guard let take = recorder.stop() else { phase = .idle; return }
         log.info("take: \(take.duration, format: .fixed(precision: 2))s, peak \(Double(self.peak), format: .fixed(precision: 2))")
         // peak is 0...1 from -50...-5 dB; 0.12 ≈ -45 dB, below which it's silence.

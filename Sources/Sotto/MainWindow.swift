@@ -243,7 +243,7 @@ private struct SidebarItem: View {
             .foregroundStyle(selected ? .primary : .secondary)
             .padding(.horizontal, 12)
             .frame(height: 36)
-            .background(RoundedRectangle(cornerRadius: Radius.inner)
+            .background(RoundedRectangle(cornerRadius: Radius.inner, style: .circular)
                 .fill(Color.primary.opacity(hover && !selected ? 0.05 : 0)))
             .contentShape(Rectangle())
         }

@@ -31,7 +31,7 @@ private struct Raised: ViewModifier {
 
     func body(content: Content) -> some View {
         content.background {
-            let shape = RoundedRectangle(cornerRadius: radius)
+            let shape = RoundedRectangle(cornerRadius: radius, style: .circular)
             shape
                 .fill(fill)
                 .overlay(shape.fill(LinearGradient(colors: [Color.sheen, .clear], startPoint: .top, endPoint: .bottom)))
@@ -51,7 +51,7 @@ private struct Sunken: ViewModifier {
 
     func body(content: Content) -> some View {
         content.background {
-            let shape = RoundedRectangle(cornerRadius: radius)
+            let shape = RoundedRectangle(cornerRadius: radius, style: .circular)
             shape
                 .fill(Color.well)
                 .overlay(shape.strokeBorder(LinearGradient(colors: [Color.rimShade, Color.rimShade.opacity(0)],
