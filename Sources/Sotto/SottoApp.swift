@@ -68,6 +68,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        // `--args -commandTest in.wav -commandOut out.txt`: wake word + command, end to end.
+        if let input = UserDefaults.standard.string(forKey: "commandTest"),
+           let output = UserDefaults.standard.string(forKey: "commandOut") {
+            Task {
+                var report = ""
+                do {
+                    let raw = try await OnDevice.transcribe(URL(fileURLWithPath: input), language: "en", vocabulary: ["Sotto"])
+                    report += "heard: \(raw)\n"
+                    if let instruction = Command.instruction(in: raw) {
+                        report += "instruction: \(instruction)\n"
+                        let edited = try await Command.run(instruction: instruction,
+                                                           selection: "hey can u send me the file asap, thx",
+                                                           provider: .onDevice, groqKey: "")
+                        report += "with selection: \(edited)\n"
+                        let written = try await Command.run(instruction: "write a one-line thank you note to Sara",
+                                                            selection: nil, provider: .onDevice, groqKey: "")
+                        report += "no selection: \(written)\n"
+                    } else { report += "not a command\n" }
+                } catch { report += "error: \(error.localizedDescription)\n" }
+                try? report.write(toFile: output, atomically: true, encoding: .utf8)
+                NSApp.terminate(nil)
+            }
+            return
+        }
         // `--args -recorderTest out.txt [-liveClip in.wav]`: checks pre-roll and live words.
         if let output = UserDefaults.standard.string(forKey: "recorderTest") {
             Task { @MainActor in

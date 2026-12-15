@@ -77,6 +77,8 @@ final class AppState: ObservableObject {
     private var peak: CGFloat = 0
     private var messageTask: Task<Void, Never>?
     private var stopLive: (() -> Void)?
+    /// The app you were in when you started talking; picks the style.
+    private var targetApp: String?
     /// `--args -demo YES`: sample history for previewing the design. Never saved.
     private var demo = false
     /// Showing the pill without recording (`--args -pillHold YES`).
@@ -272,6 +274,7 @@ final class AppState: ObservableObject {
 
     private func start() {
         messageTask?.cancel()
+        targetApp = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         beginLive() // before the recorder, so it sees the pre-roll too
         do { try recorder.start() } catch {
             endLive()
@@ -354,6 +357,9 @@ final class AppState: ObservableObject {
     private func process(_ take: AudioRecorder.Take, quiet: Bool) async {
         defer { try? FileManager.default.removeItem(at: take.url) }
         let language = Prefs.string(Prefs.language)
+        let commands = Prefs.bool(Prefs.commands)
+        // Help recognition hear the wake word.
+        let vocabulary = commands ? self.vocabulary + ["Sotto"] : self.vocabulary
         do {
             var raw: String
             if engineReady {
@@ -373,10 +379,20 @@ final class AppState: ObservableObject {
             guard !raw.isEmpty, !(quiet && Self.isHallucination(raw)) else {
                 return flash("Didn't catch that")
             }
+            if commands, let instruction = Command.instruction(in: raw) {
+                log.info("command: \(instruction.count) characters")
+                let selection = await Paster.selectedText()
+                let result = try await Command.run(instruction: instruction, selection: selection,
+                                                   provider: provider, groqKey: keys[.groq] ?? "")
+                phase = .idle
+                Paster.paste(result)
+                remember(result, seconds: take.duration)
+                return
+            }
             var text = raw
             if Prefs.bool(Prefs.polish), raw.split(separator: " ").count > 2,
                let cleaned = await Polish.run(raw, provider: provider, groqKey: keys[.groq] ?? "",
-                                              style: Prefs.currentStyle, vocabulary: vocabulary) {
+                                              style: AppStyles.style(for: targetApp), vocabulary: self.vocabulary) {
                 text = cleaned
             }
             phase = .idle

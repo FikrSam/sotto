@@ -368,6 +368,10 @@ struct StylePage: View {
                 .opacity(polish ? 1 : 0.4)
             }
 
+            PerAppCard()
+                .disabled(!polish)
+                .opacity(polish ? 1 : 0.4)
+
             Card(padding: 18) {
                 CardRow(title: "Language",
                         info: "Auto-detect works for most people. Pick a language if short phrases come out in the wrong one.") {
@@ -568,6 +572,7 @@ struct SettingsPage: View {
     @AppStorage(Prefs.handsFree) private var handsFree = true
     @AppStorage(Prefs.sounds) private var sounds = true
     @AppStorage(Prefs.liveWords) private var liveWords = false
+    @AppStorage(Prefs.commands) private var commands = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -588,6 +593,10 @@ struct SettingsPage: View {
                 RowDivider()
                 CardRow(title: "Sounds", info: "A soft tick when Sotto starts and stops listening.") {
                     Toggle("", isOn: $sounds).labelsHidden().toggleStyle(.switch)
+                }
+                RowDivider()
+                CardRow(title: "Voice commands", info: "Start with “Sotto” and say what to do: “Sotto, make this more formal” rewrites the selected text; with nothing selected, “Sotto, write a thank-you note” writes new text. Runs on Apple Intelligence, or Groq if that's your engine.") {
+                    Toggle("", isOn: $commands).labelsHidden().toggleStyle(.switch)
                 }
                 RowDivider()
                 CardRow(title: "Instant start", info: "Keeps the microphone ready while Sotto runs, so it starts listening the moment you press the key. macOS shows the orange mic dot the whole time. When off, the mic opens on your key press and stays ready for 30 seconds after you finish.") {

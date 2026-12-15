@@ -89,6 +89,7 @@ enum Prefs {
     static let fallback = "fallbackOnDevice"
     static let instantStart = "instantStart"
     static let liveWords = "liveWords"
+    static let commands = "voiceCommands"
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
@@ -102,7 +103,9 @@ enum Prefs {
             provider: (OnDevice.isSupported ? Provider.onDevice : Provider.groq).rawValue,
             fallback: true,
             instantStart: false,
+            AppStyles.matchKey: true,
             liveWords: false,
+            commands: true,
         ])
     }
 
