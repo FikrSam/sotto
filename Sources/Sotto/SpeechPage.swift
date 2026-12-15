@@ -98,8 +98,7 @@ private struct ProviderTile: View {
             .padding(14)
             .frame(maxWidth: .infinity, minHeight: 112, alignment: .leading)
             .foregroundStyle(selected ? Color.onBrand : .primary)
-            .background(RoundedRectangle(cornerRadius: Radius.container)
-                .fill(selected ? Color.brand : Color.card))
+            .lifted(fill: selected ? .brand : .card, depth: selected ? 0.8 : 0.6)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -181,7 +180,7 @@ private struct KeyCard: View {
                         .font(.system(size: 14))
                         .padding(.horizontal, 14)
                         .frame(height: 38)
-                        .background(RoundedRectangle(cornerRadius: Radius.inner).fill(Color.raised))
+                        .sunken()
                         .onSubmit(save)
                     if !key.isEmpty {
                         Button("Save", action: save).buttonStyle(BrandButtonStyle())
@@ -246,7 +245,7 @@ struct QuietButtonStyle: ButtonStyle {
             .font(.system(size: 13, weight: .semibold))
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: Radius.inner).fill(Color.raised))
-            .opacity(configuration.isPressed ? 0.7 : 1)
+            .lifted(Radius.inner, fill: .tile, depth: configuration.isPressed ? 0.1 : 0.3)
+            .offset(y: configuration.isPressed ? 0.5 : 0)
     }
 }

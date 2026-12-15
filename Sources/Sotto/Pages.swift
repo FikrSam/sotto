@@ -133,7 +133,10 @@ private struct VoiceBars: View {
                     let v = values[i]
                     let full = v == 0 ? bar : max(bar, CGFloat(v) / CGFloat(most) * geo.size.height)
                     Capsule()
-                        .fill(Color.brand.opacity(v == 0 ? 0.14 : (i == values.count - 1 ? 1 : 0.78)))
+                        .fill(LinearGradient(colors: [Color.brand, Color.brand.opacity(0.8)],
+                                             startPoint: .top, endPoint: .bottom))
+                        .opacity(v == 0 ? 0.16 : (i == values.count - 1 ? 1 : 0.8))
+                        .shadow(color: Color.lift, radius: 0.6, y: 0.8)
                         .frame(width: bar, height: grown ? full : bar)
                         .frame(width: slot, height: geo.size.height)
                         .help(tooltip(i, v))
@@ -239,8 +242,8 @@ struct BrandButtonStyle: ButtonStyle {
             .foregroundStyle(Color.onBrand)
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: Radius.inner).fill(Color.brand))
-            .opacity(configuration.isPressed ? 0.75 : 1)
+            .lifted(Radius.inner, fill: .brand, depth: configuration.isPressed ? 0.1 : 0.35)
+            .offset(y: configuration.isPressed ? 0.5 : 0)
     }
 }
 
@@ -264,7 +267,7 @@ struct HistoryPage: View {
                 }
                 .padding(.horizontal, 12)
                 .frame(width: 220, height: 32)
-                .background(RoundedRectangle(cornerRadius: Radius.inner).fill(Color.card))
+                .sunken()
             }
 
             Card(padding: 10) {
@@ -402,8 +405,7 @@ private struct StyleTile: View {
             .padding(14)
             .frame(maxWidth: .infinity, minHeight: 104, alignment: .leading)
             .foregroundStyle(selected ? Color.onBrand : .primary)
-            .background(RoundedRectangle(cornerRadius: Radius.container)
-                .fill(selected ? Color.brand : Color.raised))
+            .lifted(fill: selected ? .brand : .tile, depth: selected ? 0.6 : 0.4)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -429,8 +431,7 @@ struct WordsPage: View {
                             .font(.system(size: 14))
                             .padding(.horizontal, 14)
                             .frame(height: 38)
-                            .background(RoundedRectangle(cornerRadius: Radius.inner)
-                                .fill(Color.raised))
+                            .sunken()
                             .onSubmit(add)
                         Button("Add", action: add)
                             .buttonStyle(BrandButtonStyle())
@@ -479,7 +480,7 @@ private struct WordChip: View {
         .padding(.leading, 13)
         .padding(.trailing, 11)
         .frame(height: 32)
-        .background(RoundedRectangle(cornerRadius: Radius.inner).fill(Color.raised))
+        .lifted(Radius.inner, fill: .tile, depth: 0.25)
         .onHover { hover = $0 }
     }
 }
@@ -543,7 +544,7 @@ struct SetupPage: View {
                 if done {
                     Icon("check-circle", size: 22).foregroundStyle(Color.brand)
                 } else {
-                    Circle().fill(Color.raised)
+                    Color.clear.sunken(11)
                     Text("\(n)")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.secondary)

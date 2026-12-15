@@ -289,7 +289,7 @@ private struct StatusBlock: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
-            .background(RoundedRectangle(cornerRadius: Radius.container).fill(Color.card))
+            .lifted()
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -352,8 +352,11 @@ extension Color {
     static let wash = adaptive(dark: NSColor(red: 0.10, green: 0.094, blue: 0.086, alpha: 0.62),
                                light: NSColor(red: 0.957, green: 0.937, blue: 0.902, alpha: 0.7))
     /// Soft glass panel.
-    static let card = adaptive(dark: NSColor(red: 1, green: 0.97, blue: 0.92, alpha: 0.075),
-                               light: NSColor(white: 1, alpha: 0.78))
+    static let card = adaptive(dark: NSColor(red: 0.17, green: 0.163, blue: 0.154, alpha: 0.96),
+                               light: NSColor(red: 0.995, green: 0.99, blue: 0.978, alpha: 0.97))
+    /// A raised tile sitting on a card: a step lighter.
+    static let tile = adaptive(dark: NSColor(red: 0.215, green: 0.207, blue: 0.196, alpha: 1),
+                               light: NSColor(white: 1, alpha: 1))
     /// A step up from `card`, for fields and chips that sit on a card.
     static let raised = adaptive(dark: NSColor(red: 1, green: 0.97, blue: 0.92, alpha: 0.07),
                                  light: NSColor(red: 0.082, green: 0.086, blue: 0.102, alpha: 0.05))
@@ -407,7 +410,7 @@ struct Card<Content: View>: View {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: Radius.container).fill(Color.card))
+            .lifted()
     }
 }
 
@@ -509,14 +512,7 @@ struct Keycap: View {
             .font(.system(size: size, weight: .semibold, design: .rounded))
             .padding(.horizontal, size * 0.65)
             .padding(.vertical, size * 0.25)
-            .background(RoundedRectangle(cornerRadius: size * 0.35)
-                .fill(Color.primary.opacity(0.1)))
-            .overlay(alignment: .bottom) { // a little key depth
-                RoundedRectangle(cornerRadius: size * 0.35)
-                    .fill(Color.primary.opacity(0.12))
-                    .frame(height: 1.5)
-                    .padding(.horizontal, size * 0.3)
-            }
+            .lifted(size * 0.35, fill: .tile, depth: 0.25)
     }
 }
 
