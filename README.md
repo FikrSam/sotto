@@ -32,6 +32,27 @@ If a cloud engine fails (offline, out of quota, bad key), Sotto falls back to th
 Polish and commands run on Groq when that's the engine, otherwise on Apple Intelligence.
 Keys live in the Keychain.
 
+## Install (from the DMG)
+
+1. Open `Sotto-<version>.dmg` and drag **Sotto** into **Applications**.
+2. Open Sotto. Because it isn't notarized, macOS says it can't check it for
+   malicious software. Click **Done**, then open **System Settings → Privacy & Security**,
+   scroll down and click **Open Anyway** next to Sotto, and confirm. This is needed once.
+3. Allow Microphone and Accessibility when Sotto asks, and follow its Setup page.
+
+After installing a new version, macOS may ask for Accessibility again: the app isn't signed
+with a Developer ID, so macOS treats each version as a new app.
+
+## Release
+
+```bash
+scripts/make-dmg.sh
+```
+
+Writes `dist/Sotto-<version>.dmg`: a universal app (Apple silicon + Intel), ad-hoc signed so it
+carries no personal certificate. Bump `CFBundleShortVersionString` in `Resources/Info.plist`
+before each release.
+
 ## Build
 
 ```bash

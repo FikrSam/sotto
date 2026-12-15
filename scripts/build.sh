@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# Builds build/Sotto.app. Usage: scripts/build.sh [release|debug] [--run]
+# Builds build/Sotto.app. Usage: [UNIVERSAL=1] scripts/build.sh [release|debug] [--run]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 CONFIG="${1:-release}"
 APP="build/Sotto.app"
 
-swift build -c "$CONFIG"
-BIN="$(swift build -c "$CONFIG" --show-bin-path)"
+# UNIVERSAL=1 builds for Apple silicon and Intel in one app.
+ARCHS=()
+if [ "${UNIVERSAL:-}" = "1" ]; then ARCHS=(--arch arm64 --arch x86_64); fi
+swift build -c "$CONFIG" ${ARCHS[@]+"${ARCHS[@]}"}
+BIN="$(swift build -c "$CONFIG" ${ARCHS[@]+"${ARCHS[@]}"} --show-bin-path)"
 
 if [ ! -f Resources/AppIcon.icns ]; then
   scripts/make-icon.sh

@@ -440,7 +440,7 @@ struct WordsPage: View {
                         Button("Add", action: add)
                             .buttonStyle(BrandButtonStyle())
                             .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
-                        InfoTip("Like “Fikir”, “Kubernetes” or your company's name. Sotto passes these to the speech model so it spells them right.")
+                        InfoTip("Like a colleague’s name, “Kubernetes” or your company's name. Sotto passes these to the speech model so it spells them right.")
                     }
                     if app.vocabulary.isEmpty {
                         Text("No words yet.")
