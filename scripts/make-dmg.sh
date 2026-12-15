@@ -15,8 +15,20 @@ UNIVERSAL=1 scripts/build.sh release
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 cp -R build/Sotto.app "$STAGE/Sotto.app"
+# Strip debug info: it holds full source paths (your home folder, username).
+strip -S -x "$STAGE/Sotto.app/Contents/MacOS/Sotto" 2>/dev/null
 codesign --force --deep --sign - "$STAGE/Sotto.app"
 codesign --verify --strict "$STAGE/Sotto.app"
+
+# Refuse to ship anything personal: home path, username, signing identity.
+IDENTITY_NAME="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' 'NR==1 {print $2}')"
+for needle in "$HOME" "/Users/$USER" "${IDENTITY_NAME:-}"; do
+  [ -z "$needle" ] && continue
+  if LC_ALL=C grep -r -a -q -F "$needle" "$STAGE/Sotto.app"; then
+    echo "Refusing to build: the app contains \"$needle\"." >&2
+    exit 1
+  fi
+done
 ln -s /Applications "$STAGE/Applications"
 
 mkdir -p dist
