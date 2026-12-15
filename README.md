@@ -95,3 +95,8 @@ Debug builds (`scripts/build.sh debug`) add preview and test launch flags; see
 
 Icons: [Mynaui](https://mynaui.com/icons) (MIT), imported under Sotto's own names by
 `scripts/import-icons.sh`. Data lives in `~/Library/Application Support/Sotto`.
+
+## License
+
+Sotto is open source under the [MIT License](LICENSE). Icons are
+[Mynaui](https://mynaui.com/icons), also MIT (`Resources/Icons/LICENSE`).
