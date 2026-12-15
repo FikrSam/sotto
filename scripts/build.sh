@@ -12,15 +12,16 @@ if [ "${UNIVERSAL:-}" = "1" ]; then ARCHS=(--arch arm64 --arch x86_64); fi
 swift build -c "$CONFIG" ${ARCHS[@]+"${ARCHS[@]}"}
 BIN="$(swift build -c "$CONFIG" ${ARCHS[@]+"${ARCHS[@]}"} --show-bin-path)"
 
-if [ ! -f Resources/AppIcon.icns ]; then
-  scripts/make-icon.sh
-fi
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/Sotto" "$APP/Contents/MacOS/Sotto"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
-cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+# Layered app icon (Icon Composer format): light, dark, clear and tinted
+# appearances via Assets.car, plus a flat .icns for older macOS.
+xcrun actool Resources/Sotto.icon --compile "$APP/Contents/Resources" --platform macosx \
+  --minimum-deployment-target 14.0 --app-icon Sotto \
+  --output-partial-info-plist "$(mktemp -d)/icon.plist" >/dev/null
 cp -R Resources/Icons "$APP/Contents/Resources/Icons"
 
 # Sign with a stable identity when one exists, so macOS keeps the Microphone

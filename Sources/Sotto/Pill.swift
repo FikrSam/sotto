@@ -76,7 +76,8 @@ struct PillView: View {
                     .frame(maxWidth: 180, alignment: .trailing)
             }
             if locked {
-                Icon("lock", size: 13)
+                Image(systemName: "lock.fill") // SF Symbol, solid
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Color.cream.opacity(0.6))
             }
         case .transcribing:

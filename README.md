@@ -91,7 +91,8 @@ Debug builds (`scripts/build.sh debug`) add preview and test launch flags; see
 | `Pill.swift` | The floating waveform pill |
 | `MainWindow.swift`, `Pages.swift`, `SpeechPage.swift` | The window |
 | `Depth.swift`, `Icon.swift`, `SottoMark.swift` | Raised/sunken surfaces, icons, the logo |
-| `scripts/` | Build, app icon, icon import |
+| `Resources/Sotto.icon` | The app icon, layered for light, dark, clear and tinted modes (open in Icon Composer) |
+| `scripts/` | Build, DMG, icon import |
 
 Icons: [Mynaui](https://mynaui.com/icons) (MIT), imported under Sotto's own names by
 `scripts/import-icons.sh`. Data lives in `~/Library/Application Support/Sotto`.

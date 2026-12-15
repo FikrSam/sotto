@@ -27,7 +27,6 @@ copy        copy
 search      search
 close       x-circle
 external    arrow-up-right-square
-lock        lock-keyhole
 check       check-circle
 laptop      monitor
 bolt        lightning
