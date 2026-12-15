@@ -68,7 +68,7 @@ struct PillView: View {
         case .recording(let locked):
             Waveform(level: app.level, thinking: false)
             if locked {
-                Icon("lock-keyhole-minimalistic", size: 13)
+                Icon("lock", size: 13)
                     .foregroundStyle(Color.cream.opacity(0.6))
             }
         case .transcribing:

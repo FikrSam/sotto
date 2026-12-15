@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// A Solar icon (Bold Duotone, the one style used everywhere), tinted by the
-/// current foreground style like an SF Symbol. Files live in
-/// Resources/Icons/bold-duotone; add more with scripts/import-icons.sh.
+/// A Mynaui solid icon, tinted by the current foreground style like an SF
+/// Symbol. Files live in Resources/Icons/solid under Sotto's own names; add
+/// or swap icons in scripts/import-icons.sh.
 struct Icon: View {
     let name: String
     var size: CGFloat = 18
@@ -18,7 +18,7 @@ struct Icon: View {
             if let image = IconCache.image(name) {
                 Image(nsImage: image)
                     .resizable()
-                    .renderingMode(.template) // duotone survives: it lives in the alpha
+                    .renderingMode(.template)
                     .interpolation(.high)
             } else {
                 Color.clear
@@ -35,7 +35,7 @@ private enum IconCache {
     static func image(_ name: String) -> NSImage? {
         if let hit = cache[name] { return hit }
         guard let url = Bundle.main.url(forResource: name, withExtension: "svg",
-                                        subdirectory: "Icons/bold-duotone"),
+                                        subdirectory: "Icons/solid"),
               let image = NSImage(contentsOf: url) else {
             assertionFailure("Missing icon \(name)")
             return nil

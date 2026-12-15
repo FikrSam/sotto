@@ -224,7 +224,7 @@ struct CopyButton: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
         } label: {
             HStack(spacing: 5) {
-                Icon(copied ? "check-circle" : "copy", size: 14)
+                Icon(copied ? "check" : "copy", size: 14)
                 Text(copied ? "Copied" : "Copy")
             }
             .font(.system(size: 12, weight: .medium))
@@ -262,7 +262,7 @@ struct HistoryPage: View {
         VStack(alignment: .leading, spacing: 18) {
             PageHeader("History", subtitle: "Everything you've said, kept on this Mac.") {
                 HStack(spacing: 6) {
-                    Icon("magnifier", size: 14).foregroundStyle(.secondary)
+                    Icon("search", size: 14).foregroundStyle(.secondary)
                     TextField("Search", text: $query).textFieldStyle(.plain)
                 }
                 .padding(.horizontal, 12)
@@ -314,7 +314,7 @@ private struct HistoryRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Group {
                     if copied {
-                        Icon("check-circle", size: 14)
+                        Icon("check", size: 14)
                     } else if hover {
                         Icon("copy", size: 14)
                     } else {
@@ -472,7 +472,7 @@ private struct WordChip: View {
         HStack(spacing: 7) {
             Text(word).font(.system(size: 14))
             Button(action: remove) {
-                Icon("close-circle", size: 14)
+                Icon("close", size: 14)
                     .foregroundStyle(hover ? .primary : .tertiary)
             }
             .buttonStyle(.plain)
@@ -542,7 +542,7 @@ struct SetupPage: View {
         HStack(spacing: 14) {
             ZStack {
                 if done {
-                    Icon("check-circle", size: 22).foregroundStyle(Color.brand)
+                    Icon("check", size: 22).foregroundStyle(Color.brand)
                 } else {
                     Color.clear.sunken(11)
                     Text("\(n)")
@@ -605,13 +605,12 @@ struct SettingsPage: View {
                 }
             }
 
-            // Solar icons are CC BY 4.0, which asks for visible credit.
             HStack(spacing: 4) {
                 Text("Sotto \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")")
                 Text("·")
                 Text("Icons by")
-                Link("480 Design (Solar)", destination: URL(string: "https://www.figma.com/community/file/1166831539721848736")!)
-                Text("· CC BY 4.0")
+                Link("Mynaui", destination: URL(string: "https://mynaui.com/icons")!)
+                Text("· MIT")
             }
             .font(.system(size: 11.5))
             .foregroundStyle(.tertiary)

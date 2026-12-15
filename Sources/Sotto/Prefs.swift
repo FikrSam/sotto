@@ -53,10 +53,10 @@ enum WritingStyle: String, CaseIterable, Identifiable {
     /// Solar icon name.
     var icon: String {
         switch self {
-        case .clean: return "stars"
-        case .message: return "chat-round-dots"
-        case .email: return "letter"
-        case .prompt: return "code-square"
+        case .clean: return "sparkles"
+        case .message: return "chat"
+        case .email: return "mail"
+        case .prompt: return "code"
         case .notes: return "notes"
         }
     }

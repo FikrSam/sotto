@@ -117,12 +117,12 @@ enum Page: String, CaseIterable, Identifiable {
     /// Solar icon name.
     var icon: String {
         switch self {
-        case .dashboard: return "sunrise"
+        case .dashboard: return "sparkles"
         case .history: return "history"
-        case .style: return "pen-new-round"
-        case .words: return "book-bookmark"
-        case .speech: return "microphone-3"
-        case .setup: return "checklist-minimalistic"
+        case .style: return "pen"
+        case .words: return "book"
+        case .speech: return "microphone"
+        case .setup: return "checklist"
         case .settings: return "settings"
         }
     }
@@ -464,7 +464,7 @@ struct InfoTip: View {
     init(_ text: String) { self.text = text }
 
     var body: some View {
-        Icon("info-circle", size: 13)
+        Icon("info", size: 13)
             .foregroundStyle(.tertiary)
             .contentShape(Rectangle())
             .onHover { inside in

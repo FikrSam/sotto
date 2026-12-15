@@ -126,7 +126,7 @@ private struct ModelRow: View {
             case .downloading:
                 ProgressView().controlSize(.small)
             case .installed:
-                Icon("check-circle", size: 20).foregroundStyle(Color.brand)
+                Icon("check", size: 20).foregroundStyle(Color.brand)
             case .unsupported:
                 EmptyView()
             }
@@ -165,7 +165,7 @@ private struct KeyCard: View {
                         Link(destination: url) {
                             HStack(spacing: 4) {
                                 Text("Get a key")
-                                Icon("square-arrow-right-up", size: 14)
+                                Icon("external", size: 14)
                             }
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(Color.secondary)

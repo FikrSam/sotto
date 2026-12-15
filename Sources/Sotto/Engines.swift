@@ -37,11 +37,11 @@ enum Provider: String, CaseIterable, Identifiable {
 
     var icon: String {
         switch self {
-        case .onDevice: return "laptop-minimalistic"
+        case .onDevice: return "laptop"
         case .groq: return "bolt"
-        case .gemini: return "stars"
+        case .gemini: return "sparkles"
         case .openai: return "cloud"
-        case .deepgram: return "soundwave"
+        case .deepgram: return "waveform"
         }
     }
 
