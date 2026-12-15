@@ -2,8 +2,35 @@
 
 Hold a key, speak, let go. Clean text lands at your cursor, in any Mac app.
 
-A native macOS menu bar remake of the idea behind [voxa](https://github.com/FikrSam/voxa) (Windows).
-Speech-to-text runs on Groq's Whisper (`whisper-large-v3-turbo`); optional clean-up uses `openai/gpt-oss-20b` on Groq.
+A native macOS menu bar app, inspired by [voxa](https://github.com/FikrSam/voxa) (Windows).
+Free by default: speech and clean-up run on your Mac with Apple's on-device models.
+
+## What it does
+
+- **Dictation anywhere.** Hold your talk key (fn or a right-hand modifier), talk, release.
+  Double-tap for hands-free, `esc` cancels. Nothing at the start gets cut off: the mic keeps
+  half a second of pre-roll while it's warm.
+- **Polish.** Removes filler words, keeps self-corrections ("at two, actually three" → "at three"),
+  fixes punctuation, and applies a style: Clean, Message, Email, AI prompt or Notes.
+- **Per-app styles.** Email in Mail, Message in Slack, AI prompt in Cursor, and so on. Editable.
+- **Voice commands.** "Sotto, make this more formal" rewrites the selected text; with nothing
+  selected, "Sotto, write a thank-you note" writes new text.
+- **Words.** Names and terms Sotto should always spell your way.
+- **Today.** Words over the last 30 days, speaking speed, time saved, streak, last thing you said.
+
+## Speech engines
+
+| | Engine | Notes |
+|---|---|---|
+| Free | **On this Mac** (default) | Apple's on-device model, macOS 26+. Private, offline, no account. One-time model download. |
+| Free | Groq | Whisper Large v3 Turbo. Free tier with daily limits. |
+| Free | Gemini | Google AI Studio free tier. |
+| Paid | OpenAI | `gpt-4o-mini-transcribe`. |
+| Paid | Deepgram | Nova-3. |
+
+If a cloud engine fails (offline, out of quota, bad key), Sotto falls back to the on-device model.
+Polish and commands run on Groq when that's the engine, otherwise on Apple Intelligence.
+Keys live in the Keychain.
 
 ## Build
 
@@ -11,28 +38,39 @@ Speech-to-text runs on Groq's Whisper (`whisper-large-v3-turbo`); optional clean
 scripts/build.sh release --run
 ```
 
-Produces `build/Sotto.app` (needs Xcode / Swift 6, macOS 14+). The script signs with your
-Apple Development identity if you have one, so macOS remembers permissions between builds.
+Produces `build/Sotto.app` (Xcode / Swift 6, macOS 14+; on-device features need macOS 26).
+The script signs with your Apple Development identity if you have one, so macOS remembers
+the Microphone and Accessibility grants between builds.
+
+```bash
+swift test
+```
+
+Debug builds (`scripts/build.sh debug`) add preview and test launch flags; see
+`Sources/Sotto/DevHooks.swift`. Release builds don't include them.
 
 ## First run
 
-1. Paste a free Groq key ([console.groq.com/keys](https://console.groq.com/keys)).
-2. Allow Microphone and Accessibility.
-3. Using fn as the talk key? In System Settings → Keyboard, set “Press 🌐 key to” to “Do Nothing”.
-
-Then hold **fn**, talk, release. Double-tap fn for hands-free, `esc` cancels.
+1. Allow Microphone and Accessibility.
+2. Download the on-device speech model (Setup or Speech page), or pick a cloud engine and add a key.
+3. Using fn? In System Settings → Keyboard, set “Press 🌐 key to” to “Do Nothing”.
 
 ## Layout
 
 | File | What it does |
 |---|---|
-| `AppState.swift` | The flow: key → record → Groq → paste, plus history and settings |
+| `AppState.swift` | The flow: key → record → transcribe → polish/command → paste; history and settings |
+| `AudioRecorder.swift` | Live 16 kHz recording with pre-roll and a warm mic |
 | `HotkeyMonitor.swift` | Watches the talk key system-wide |
-| `AudioRecorder.swift` | 16 kHz mono WAV with a level meter |
-| `Groq.swift` | Whisper + clean-up calls, clean-up prompt |
-| `Paster.swift` | Pastes at the cursor, restores your clipboard |
+| `Engines.swift` | Providers, Polish, HTTP |
+| `OnDevice.swift` | Apple speech (file and live) and Apple Intelligence |
+| `Commands.swift` | "Sotto, …" voice commands |
+| `AppStyles.swift` | Per-app styles |
+| `Paster.swift` | Pastes at the cursor, reads the selection, restores your clipboard |
 | `Pill.swift` | The floating waveform pill |
-| `MainWindow.swift` | Home, Style, Words, Settings |
-| `scripts/make-icon.swift` | Draws the app icon |
+| `MainWindow.swift`, `Pages.swift`, `SpeechPage.swift` | The window |
+| `Depth.swift`, `Icon.swift`, `SottoMark.swift` | Raised/sunken surfaces, icons, the logo |
+| `scripts/` | Build, app icon, icon import |
 
-Data lives in `~/Library/Application Support/Sotto`; the API key lives in the Keychain.
+Icons: [Mynaui](https://mynaui.com/icons) (MIT), imported under Sotto's own names by
+`scripts/import-icons.sh`. Data lives in `~/Library/Application Support/Sotto`.

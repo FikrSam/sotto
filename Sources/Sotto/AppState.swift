@@ -90,7 +90,9 @@ final class AppState: ObservableObject {
 
     func boot() {
         Prefs.registerDefaults()
+        #if DEBUG
         demo = UserDefaults.standard.bool(forKey: "demo")
+        #endif
         history = demo ? Self.demoHistory() : (load("history.json") ?? [])
         vocabulary = load("vocabulary.json") ?? []
         provider = Provider(rawValue: Prefs.string(Prefs.provider)) ?? .onDevice
@@ -114,7 +116,9 @@ final class AppState: ObservableObject {
         Task {
             await refreshOnDevice()
             if !isReady { MainWindowController.shared.show() }
+            #if DEBUG
             if UserDefaults.standard.bool(forKey: "pillHold") { previewPill(hold: true) }
+            #endif
         }
     }
 

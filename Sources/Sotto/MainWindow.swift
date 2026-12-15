@@ -170,12 +170,14 @@ struct MainView: View {
         }
         .ignoresSafeArea()
         .onAppear {
+            #if DEBUG
             // `open Sotto.app --args -page style` opens straight to a page.
             if let p = Page(rawValue: UserDefaults.standard.string(forKey: "page") ?? "") {
                 model.page = p
-            } else if !app.isReady {
-                model.page = .setup
+                return
             }
+            #endif
+            if !app.isReady { model.page = .setup }
         }
     }
 }

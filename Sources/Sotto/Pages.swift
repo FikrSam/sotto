@@ -358,7 +358,7 @@ struct StylePage: View {
             Card {
                 VStack(alignment: .leading, spacing: 16) {
                     CardLabel("Voice")
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 12)], spacing: 12) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 12)], spacing: 12) {
                         ForEach(WritingStyle.allCases) { s in
                             StyleTile(style: s, selected: style == s.rawValue) { style = s.rawValue }
                         }
