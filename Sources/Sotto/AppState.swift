@@ -76,6 +76,8 @@ final class AppState: ObservableObject {
     private var messageTask: Task<Void, Never>?
     /// `--args -demo YES`: sample history for previewing the design. Never saved.
     private var demo = false
+    /// Showing the pill without recording (Settings → Preview).
+    private var previewing = false
 
     private let maxSeconds: TimeInterval = 10 * 60
 
@@ -105,6 +107,7 @@ final class AppState: ObservableObject {
         Task {
             await refreshOnDevice()
             if !isReady { MainWindowController.shared.show() }
+            if UserDefaults.standard.bool(forKey: "pillHold") { previewPill(hold: true) }
         }
     }
 
@@ -177,6 +180,7 @@ final class AppState: ObservableObject {
     // MARK: Talk key
 
     private func keyDown() {
+        guard !previewing else { return }
         switch phase {
         case .recording(locked: true):
             finish()
@@ -223,6 +227,31 @@ final class AppState: ObservableObject {
             flash("Cancelled")
         } else if !locked {
             cancel() // the talk key was part of a shortcut
+        }
+    }
+
+    // MARK: Pill preview
+
+    /// Plays the pill with a fake voice: listening, then writing.
+    /// `hold` keeps it listening (for screenshots: `--args -pillHold YES`).
+    func previewPill(hold: Bool = false) {
+        guard phase == .idle, !previewing else { return }
+        previewing = true
+        phase = .recording(locked: false)
+        let start = Date()
+        meter = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let t = Date().timeIntervalSince(start)
+                self.level = 0.45 + 0.4 * CGFloat(sin(t * 4.3) * sin(t * 1.3))
+                guard !hold, t > 2.6 else { return }
+                self.stopMeter()
+                self.phase = .transcribing
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                    self.phase = .idle
+                    self.previewing = false
+                }
+            }
         }
     }
 

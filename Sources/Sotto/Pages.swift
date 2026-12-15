@@ -566,6 +566,7 @@ struct SettingsPage: View {
     @EnvironmentObject var app: AppState
     @AppStorage(Prefs.handsFree) private var handsFree = true
     @AppStorage(Prefs.sounds) private var sounds = true
+    @AppStorage(Prefs.pillLook) private var pillLook = PillLook.raised.rawValue
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -586,6 +587,20 @@ struct SettingsPage: View {
                 RowDivider()
                 CardRow(title: "Sounds", info: "A soft tick when Sotto starts and stops listening.") {
                     Toggle("", isOn: $sounds).labelsHidden().toggleStyle(.switch)
+                }
+            }
+
+            section("Pill", info: "Experiment: how the recording pill looks. Preview plays it without recording.") {
+                CardRow(title: "Look") {
+                    HStack(spacing: 10) {
+                        Picker("", selection: $pillLook) {
+                            ForEach(PillLook.allCases) { Text($0.title).tag($0.rawValue) }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .fixedSize()
+                        Button("Preview") { app.previewPill() }.buttonStyle(QuietButtonStyle())
+                    }
                 }
             }
 
