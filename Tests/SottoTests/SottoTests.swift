@@ -175,3 +175,36 @@ final class ShortcutTests: XCTestCase {
         XCTAssertTrue(Shortcut.fn.isFnOnly)
     }
 }
+
+final class LanguagesTests: XCTestCase {
+    func testDefaultsAreEnglishPlusTheMacsLanguage() {
+        XCTAssertEqual(Languages.defaults(old: nil, macLanguage: "en"), ["en"])
+        XCTAssertEqual(Languages.defaults(old: nil, macLanguage: "fr"), ["en", "fr"])
+        XCTAssertEqual(Languages.defaults(old: nil, macLanguage: "xx"), ["en"], "a language Sotto doesn't offer")
+    }
+
+    func testOldSingleLanguageSettingCarriesOver() {
+        XCTAssertEqual(Languages.defaults(old: "am", macLanguage: "en"), ["am"])
+        XCTAssertEqual(Languages.defaults(old: "auto", macLanguage: "de"), ["en", "de"])
+    }
+
+    func testSummary() {
+        XCTAssertEqual(Languages.summary(["en"]), "English")
+        XCTAssertEqual(Languages.summary(["en", "am"]), "English and Amharic")
+        XCTAssertEqual(Languages.summary(["en", "am", "fr"]), "English, Amharic and French")
+    }
+
+    func testReportedLanguageMatchesByCodeOrName() {
+        XCTAssertEqual(Languages.code(for: "english", among: ["am", "en"]), "en")
+        XCTAssertEqual(Languages.code(for: "Amharic", among: ["am", "en"]), "am")
+        XCTAssertEqual(Languages.code(for: "en", among: ["en"]), "en")
+        XCTAssertNil(Languages.code(for: "welsh", among: ["en", "am"]))
+    }
+
+    func testParakeetKeepsToOneAlphabetOnlyWhenYourLanguagesShareIt() {
+        XCTAssertEqual(ModelRunner.parakeetHint(["en", "fr"])?.rawValue, "en")
+        XCTAssertNil(ModelRunner.parakeetHint(["en", "ru"]), "Latin and Cyrillic: no hint")
+        XCTAssertEqual(ModelRunner.parakeetHint(["am", "en"])?.rawValue, "en", "languages Parakeet doesn't know don't count")
+        XCTAssertNil(ModelRunner.parakeetHint(["am"]))
+    }
+}

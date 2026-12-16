@@ -136,11 +136,11 @@ final class LocalModels: ObservableObject {
         }
     }
 
-    func transcribe(_ model: LocalModel, audio: URL, language: String, vocabulary: [String]) async throws -> String {
+    func transcribe(_ model: LocalModel, audio: URL, languages: [String], vocabulary: [String]) async throws -> String {
         switch model {
-        case .parakeet: return try await runner.parakeet(audio)
+        case .parakeet: return try await runner.parakeet(audio, hint: ModelRunner.parakeetHint(languages))
         case .whisper:
-            return try await runner.whisper(audio, size: WhisperSize.current, language: language, vocabulary: vocabulary)
+            return try await runner.whisper(audio, size: WhisperSize.current, languages: languages, vocabulary: vocabulary)
         }
     }
 
@@ -200,11 +200,20 @@ actor ModelRunner {
         asr = manager
     }
 
-    func parakeet(_ audio: URL) async throws -> String {
+    func parakeet(_ audio: URL, hint: Language?) async throws -> String {
         try await loadParakeet()
         guard let asr else { throw CocoaError(.featureUnsupported) }
         var state = TdtDecoderState.make(decoderLayers: await asr.decoderLayerCount)
-        return try await asr.transcribe(audio, decoderState: &state).text
+        return try await asr.transcribe(audio, decoderState: &state, language: hint).text
+    }
+
+    /// Parakeet guesses among its own 25 languages and can't be told a list,
+    /// but it can keep to one alphabet, which stops Latin turning Cyrillic and
+    /// back. Only when all your languages it knows share one.
+    nonisolated static func parakeetHint(_ codes: [String]) -> Language? {
+        let known = codes.compactMap(Language.init(rawValue:))
+        guard let first = known.first, known.allSatisfy({ $0.script == first.script }) else { return nil }
+        return first
     }
 
     // MARK: Whisper (OpenAI, through WhisperKit)
@@ -225,19 +234,37 @@ actor ModelRunner {
         kitSize = size
     }
 
-    func whisper(_ audio: URL, size: WhisperSize, language: String, vocabulary: [String]) async throws -> String {
+    /// One language: that one. Several: Whisper guesses, and if it heard a
+    /// language you don't speak, it goes again in each of yours and keeps the
+    /// most confident result.
+    func whisper(_ audio: URL, size: WhisperSize, languages: [String], vocabulary: [String]) async throws -> String {
         try await loadWhisper(size)
         guard let kit else { throw CocoaError(.featureUnsupported) }
-        let code = language == "auto" ? nil : language
-        var options = DecodingOptions(language: code, detectLanguage: code == nil,
-                                      skipSpecialTokens: true, withoutTimestamps: true)
-        // Your Dictionary words, as a hint for spelling.
-        if !vocabulary.isEmpty, let tokenizer = kit.tokenizer {
-            options.promptTokens = tokenizer.encode(text: " " + vocabulary.prefix(60).joined(separator: ", "))
-                .filter { $0 < tokenizer.specialTokens.specialTokenBegin }
+        let yours = languages.filter { Constants.languageCodes.contains($0) }
+
+        func run(_ code: String?) async throws -> (text: String, language: String, confidence: Float) {
+            var options = DecodingOptions(language: code, detectLanguage: code == nil,
+                                          skipSpecialTokens: true, withoutTimestamps: true)
+            // Your Dictionary words, as a hint for spelling.
+            if !vocabulary.isEmpty, let tokenizer = kit.tokenizer {
+                options.promptTokens = tokenizer.encode(text: " " + vocabulary.prefix(60).joined(separator: ", "))
+                    .filter { $0 < tokenizer.specialTokens.specialTokenBegin }
+            }
+            let results = try await kit.transcribe(audioPath: audio.path, decodeOptions: options)
+            let scores = results.flatMap(\.segments).map(\.avgLogprob)
+            return (results.map(\.text).joined(separator: " "), results.first?.language ?? code ?? "",
+                    scores.isEmpty ? -10 : scores.reduce(0, +) / Float(scores.count))
         }
-        let results = try await kit.transcribe(audioPath: audio.path, decodeOptions: options)
-        return results.map(\.text).joined(separator: " ")
+
+        if yours.count <= 1 { return try await run(yours.first).text }
+        let first = try await run(nil)
+        if yours.contains(first.language) { return first.text }
+        var best: (text: String, language: String, confidence: Float)?
+        for code in yours {
+            let attempt = try await run(code)
+            if best == nil || attempt.confidence > best!.confidence { best = attempt }
+        }
+        return best?.text ?? first.text
     }
 
     func unload(_ model: LocalModel) {

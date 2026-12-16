@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// An app icon by Sotto's own name, drawn with SF Symbols (outline, built into
+/// An app icon by Sotto's own name, drawn with SF Symbols (outline, semibold, built into
 /// macOS, no bundled files). Tinted by the foreground style.
 struct Icon: View {
     let name: String
@@ -13,7 +13,7 @@ struct Icon: View {
 
     var body: some View {
         Image(systemName: Self.symbols[name] ?? "questionmark")
-            .font(.system(size: size * 0.82, weight: .regular))
+            .font(.system(size: size * 0.82, weight: .semibold))
             .frame(width: size, height: size)
             .accessibilityHidden(true)
     }

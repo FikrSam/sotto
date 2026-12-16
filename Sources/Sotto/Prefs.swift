@@ -127,13 +127,6 @@ enum Prefs {
 
     static func bool(_ key: String) -> Bool { UserDefaults.standard.bool(forKey: key) }
     static func string(_ key: String) -> String { UserDefaults.standard.string(forKey: key) ?? "" }
-
-    static let languages: [(code: String, name: String)] = [
-        ("auto", "Auto-detect"), ("en", "English"), ("es", "Spanish"), ("fr", "French"),
-        ("de", "German"), ("it", "Italian"), ("pt", "Portuguese"), ("nl", "Dutch"),
-        ("ru", "Russian"), ("tr", "Turkish"), ("ar", "Arabic"), ("am", "Amharic"),
-        ("hi", "Hindi"), ("ja", "Japanese"), ("ko", "Korean"), ("zh", "Chinese"),
-    ]
 }
 
 /// Stores provider API keys in the login keychain.

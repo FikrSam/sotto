@@ -2,7 +2,9 @@ import Foundation
 
 struct EngineError: LocalizedError {
     let message: String
-    init(_ message: String) { self.message = message }
+    /// The HTTP status, when a service refused the request.
+    var status: Int?
+    init(_ message: String, status: Int? = nil) { self.message = message; self.status = status }
     var errorDescription: String? { message }
 }
 
@@ -107,24 +109,27 @@ enum Provider: String, CaseIterable, Identifiable {
 
 /// One entry point for every provider.
 enum Engine {
+    /// `languages`: the ones you speak, main first, never empty. Each engine
+    /// keeps to them in its own way.
     static func transcribe(_ provider: Provider, key: String, audio: URL,
-                           language: String, vocabulary: [String]) async throws -> String {
+                           languages: [String], vocabulary: [String]) async throws -> String {
         switch provider {
         case .onDevice:
-            return try await OnDevice.transcribe(audio, language: language, vocabulary: vocabulary)
+            // Apple's model listens for one language at a time.
+            return try await OnDevice.transcribe(audio, language: languages[0], vocabulary: vocabulary)
         case .parakeet, .whisper:
             return try await LocalModels.shared.transcribe(provider.localModel!, audio: audio,
-                                                           language: language, vocabulary: vocabulary)
+                                                           languages: languages, vocabulary: vocabulary)
         case .groq:
-            return try await OpenAIStyle.transcribe(base: OpenAIStyle.groq, key: key, model: "whisper-large-v3-turbo",
-                                                    audio: audio, language: language, vocabulary: vocabulary)
+            return try await OpenAIStyle.whisper(base: OpenAIStyle.groq, key: key, model: "whisper-large-v3-turbo",
+                                                 audio: audio, languages: languages, vocabulary: vocabulary)
         case .openai:
             return try await OpenAIStyle.transcribe(base: OpenAIStyle.openai, key: key, model: "gpt-4o-mini-transcribe",
-                                                    audio: audio, language: language, vocabulary: vocabulary)
+                                                    audio: audio, languages: languages, vocabulary: vocabulary)
         case .gemini:
-            return try await Gemini.transcribe(key: key, audio: audio, language: language, vocabulary: vocabulary)
+            return try await Gemini.transcribe(key: key, audio: audio, languages: languages, vocabulary: vocabulary)
         case .deepgram:
-            return try await Deepgram.transcribe(key: key, audio: audio, language: language, vocabulary: vocabulary)
+            return try await Deepgram.transcribe(key: key, audio: audio, languages: languages, vocabulary: vocabulary)
         }
     }
 
@@ -216,16 +221,55 @@ enum OpenAIStyle {
     static let groq = URL(string: "https://api.groq.com/openai/v1/")!
     static let openai = URL(string: "https://api.openai.com/v1/")!
 
+    /// One language: that one. Several: named in the prompt (OpenAI's newer
+    /// models take no list and report no language).
     static func transcribe(base: URL, key: String, model: String, audio: URL,
-                           language: String, vocabulary: [String]) async throws -> String {
+                           languages: [String], vocabulary: [String]) async throws -> String {
+        var hint = ""
+        if languages.count > 1 { hint = "The speaker uses \(Languages.summary(languages).replacingOccurrences(of: " and ", with: " or ")). " }
+        return try await send(base: base, key: key, model: model, audio: audio,
+                              language: languages.count == 1 ? languages[0] : nil,
+                              prompt: hint + vocabulary.joined(separator: ", "), verbose: false).text
+    }
+
+    /// Whisper reports the language it heard. If that's not one you speak, ask
+    /// again in each of yours and keep the most confident result.
+    static func whisper(base: URL, key: String, model: String, audio: URL,
+                        languages: [String], vocabulary: [String]) async throws -> String {
+        let prompt = vocabulary.joined(separator: ", ")
+        if languages.count == 1 {
+            return try await send(base: base, key: key, model: model, audio: audio,
+                                  language: languages[0], prompt: prompt, verbose: false).text
+        }
+        let first = try await send(base: base, key: key, model: model, audio: audio,
+                                   language: nil, prompt: prompt, verbose: true)
+        guard let heard = first.language, Languages.code(for: heard, among: languages) == nil else { return first.text }
+        var best: Heard?
+        for code in languages {
+            let attempt = try await send(base: base, key: key, model: model, audio: audio,
+                                         language: code, prompt: prompt, verbose: true)
+            if best == nil || attempt.confidence > best!.confidence { best = attempt }
+        }
+        return best?.text ?? first.text
+    }
+
+    struct Heard {
+        var text: String
+        var language: String?
+        var confidence: Double
+    }
+
+    private static func send(base: URL, key: String, model: String, audio: URL,
+                             language: String?, prompt: String, verbose: Bool) async throws -> Heard {
         var form = Multipart()
         form.field("model", model)
-        form.field("response_format", "json")
+        form.field("response_format", verbose ? "verbose_json" : "json")
         form.field("temperature", "0")
-        if language != "auto" { form.field("language", language) }
-        if !vocabulary.isEmpty {
-            // Used as spelling context; keep it short.
-            form.field("prompt", String(vocabulary.joined(separator: ", ").prefix(600)))
+        if let language { form.field("language", language) }
+        let prompt = prompt.trimmingCharacters(in: .whitespaces)
+        if !prompt.isEmpty {
+            // Spelling and language context; keep it short.
+            form.field("prompt", String(prompt.prefix(600)))
         }
         form.file("file", filename: "audio.wav", type: "audio/wav", data: try Data(contentsOf: audio))
 
@@ -235,8 +279,16 @@ enum OpenAIStyle {
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         request.setValue(form.contentType, forHTTPHeaderField: "Content-Type")
         let data = try await HTTP.send(request, body: form.finish())
-        struct Reply: Decodable { let text: String }
-        return try JSONDecoder().decode(Reply.self, from: data).text
+        struct Reply: Decodable {
+            struct Segment: Decodable { let avg_logprob: Double? }
+            let text: String
+            let language: String?
+            let segments: [Segment]?
+        }
+        let reply = try JSONDecoder().decode(Reply.self, from: data)
+        let scores = (reply.segments ?? []).compactMap(\.avg_logprob)
+        return Heard(text: reply.text, language: reply.language,
+                     confidence: scores.isEmpty ? -10 : scores.reduce(0, +) / Double(scores.count))
     }
 
     static func chat(base: URL, key: String, model: String, system: String, user: String) async throws -> String {
@@ -308,12 +360,13 @@ enum Gemini {
         return chosen
     }
 
-    static func transcribe(key: String, audio: URL, language: String, vocabulary: [String]) async throws -> String {
+    static func transcribe(key: String, audio: URL, languages: [String], vocabulary: [String]) async throws -> String {
         let model = try await model(key: key) // e.g. "models/gemini-2.5-flash"
         var prompt = "Transcribe this audio exactly as spoken, in the language spoken. Output only the transcript, with punctuation. If there is no speech, output nothing."
-        if language != "auto",
-           let name = Locale(identifier: "en").localizedString(forLanguageCode: language) {
-            prompt += " The speaker uses \(name)."
+        if languages.count == 1 {
+            prompt += " The speaker uses \(Languages.name(languages[0]))."
+        } else {
+            prompt += " The speaker uses only these languages: \(languages.map(Languages.name).joined(separator: ", ")). Write each part in whichever of them was spoken, never in any other language."
         }
         if !vocabulary.isEmpty { prompt += " Spell these as written: \(vocabulary.joined(separator: ", "))." }
 
@@ -347,13 +400,29 @@ enum Gemini {
 }
 
 enum Deepgram {
-    static func transcribe(key: String, audio: URL, language: String, vocabulary: [String]) async throws -> String {
+    static func transcribe(key: String, audio: URL, languages: [String], vocabulary: [String]) async throws -> String {
+        do {
+            return try await listen(key: key, audio: audio, languages: languages, vocabulary: vocabulary, restrict: true)
+        } catch let error as EngineError where error.status == 400 && languages.count > 1 {
+            // A language Deepgram can't detect yet: let it choose freely.
+            return try await listen(key: key, audio: audio, languages: languages, vocabulary: vocabulary, restrict: false)
+        }
+    }
+
+    private static func listen(key: String, audio: URL, languages: [String], vocabulary: [String],
+                               restrict: Bool) async throws -> String {
         var url = URLComponents(string: "https://api.deepgram.com/v1/listen")!
         var query = [URLQueryItem(name: "model", value: "nova-3"),
                      URLQueryItem(name: "smart_format", value: "true"),
                      URLQueryItem(name: "punctuate", value: "true")]
-        query.append(language == "auto" ? URLQueryItem(name: "detect_language", value: "true")
-                                        : URLQueryItem(name: "language", value: language))
+        if languages.count == 1 {
+            query.append(URLQueryItem(name: "language", value: languages[0]))
+        } else if restrict {
+            // Detection limited to your languages.
+            query += languages.map { URLQueryItem(name: "detect_language", value: $0) }
+        } else {
+            query.append(URLQueryItem(name: "detect_language", value: "true"))
+        }
         query += vocabulary.prefix(20).map { URLQueryItem(name: "keyterm", value: $0) }
         url.queryItems = query
 
@@ -407,7 +476,7 @@ enum HTTP {
             struct Flat: Decodable { let err_msg: String }
             let message = (try? JSONDecoder().decode(Wrapped.self, from: data))?.error.message
                 ?? (try? JSONDecoder().decode(Flat.self, from: data))?.err_msg
-            throw EngineError(message ?? "Error \(http.statusCode)")
+            throw EngineError(message ?? "Error \(http.statusCode)", status: http.statusCode)
         }
     }
 }

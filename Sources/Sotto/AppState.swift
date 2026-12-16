@@ -57,10 +57,15 @@ final class AppState: ObservableObject {
     @Published private(set) var shortcut = Shortcut.current
     /// fn needs a one-time change in Keyboard settings.
     private var usesFn: Bool { shortcut.mods.contains(.fn) }
+    /// The languages you speak; the first is your main one. Never empty.
+    @Published private(set) var languages = Languages.chosen
+    /// Picked during setup (English works until then).
+    @Published private(set) var languagesConfirmed = Languages.confirmed
+
     var isReady: Bool { engineReady && micGranted && accessibilityGranted && (!usesFn || fnReady) }
-    var setupTotal: Int { usesFn ? 4 : 3 }
+    var setupTotal: Int { usesFn ? 5 : 4 }
     var setupRemaining: Int {
-        [engineReady, micGranted, accessibilityGranted, !usesFn || fnReady].filter { !$0 }.count
+        [languagesConfirmed, engineReady, micGranted, accessibilityGranted, !usesFn || fnReady].filter { !$0 }.count
     }
 
     /// The chosen provider can transcribe right now.
@@ -144,6 +149,16 @@ final class AppState: ObservableObject {
 
     // MARK: Engine
 
+    /// Saves the languages you speak. Apple's model is per language, so check it again.
+    func setLanguages(_ codes: [String]) {
+        guard !codes.isEmpty else { return }
+        Languages.save(codes)
+        Languages.confirmed = true
+        languages = codes
+        languagesConfirmed = true
+        Task { await refreshOnDevice() }
+    }
+
     func selectProvider(_ p: Provider) {
         provider = p
         UserDefaults.standard.set(p.rawValue, forKey: Prefs.provider)
@@ -157,7 +172,7 @@ final class AppState: ObservableObject {
 
     func refreshOnDevice() async {
         guard onDeviceState != .downloading else { return }
-        onDeviceState = await OnDevice.modelState(language: Prefs.string(Prefs.language))
+        onDeviceState = await OnDevice.modelState(language: languages[0])
     }
 
     /// One-time download of Apple's speech model. Started by the user.
@@ -166,7 +181,7 @@ final class AppState: ObservableObject {
         onDeviceState = .downloading
         Task {
             do {
-                try await OnDevice.download(language: Prefs.string(Prefs.language))
+                try await OnDevice.download(language: languages[0])
             } catch {
                 onDeviceError = error.localizedDescription
             }
@@ -345,9 +360,10 @@ final class AppState: ObservableObject {
             return
         }
         let feed = LiveFeed()
+        let main = languages[0]
         recorder.onBuffer = { feed.push($0) }
         Task { [weak self] in
-            let live = await LiveTranscriber.start(language: Prefs.string(Prefs.language)) { [weak self] text in
+            let live = await LiveTranscriber.start(language: main) { [weak self] text in
                 if case .recording = self?.phase { self?.liveText = text }
             }
             guard let live else { return }
@@ -403,7 +419,8 @@ final class AppState: ObservableObject {
 
     private func process(_ take: AudioRecorder.Take, quiet: Bool) async {
         defer { try? FileManager.default.removeItem(at: take.url) }
-        let language = Prefs.string(Prefs.language)
+        let languages = self.languages
+        let main = languages[0]
         let commands = Prefs.bool(Prefs.commands)
         // Help recognition hear the wake word.
         let vocabulary = commands ? self.vocabulary + ["Sotto"] : self.vocabulary
@@ -412,14 +429,14 @@ final class AppState: ObservableObject {
             if engineReady {
                 do {
                     raw = try await Engine.transcribe(provider, key: keys[provider] ?? "", audio: take.url,
-                                                      language: language, vocabulary: vocabulary)
+                                                      languages: languages, vocabulary: vocabulary)
                 } catch where canFallBack {
                     // Offline, rate-limited or a bad key: the Mac can still do it.
                     log.error("\(self.provider.rawValue) failed, falling back: \(error.localizedDescription)")
-                    raw = try await OnDevice.transcribe(take.url, language: language, vocabulary: vocabulary)
+                    raw = try await OnDevice.transcribe(take.url, language: main, vocabulary: vocabulary)
                 }
             } else {
-                raw = try await OnDevice.transcribe(take.url, language: language, vocabulary: vocabulary)
+                raw = try await OnDevice.transcribe(take.url, language: main, vocabulary: vocabulary)
             }
             raw = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             log.info("\(self.provider.rawValue): \(raw.count) characters")

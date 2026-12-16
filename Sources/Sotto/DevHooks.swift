@@ -44,7 +44,7 @@ enum DevHooks {
         for run in 1...3 {
             let t = clock.now
             do {
-                let text = try await models.transcribe(model, audio: input, language: "en", vocabulary: ["Sotto"])
+                let text = try await models.transcribe(model, audio: input, languages: ["en"], vocabulary: ["Sotto"])
                 report += "run \(run): \(clock.now - t)\(run == 1 ? " (includes loading)" : "")\n"
                 if run == 1 { report += "text: \(text)\n" }
             } catch {
