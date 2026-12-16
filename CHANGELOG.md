@@ -1,0 +1,47 @@
+# Changelog
+
+What's new in each version of Sotto.
+
+## 0.2.0
+
+**Faster, more private dictation, and a new look.**
+
+### New
+- **Two free speech models that run on your Mac.** Download Parakeet or Whisper once from Settings › Speech. After that they work offline, with no account or key.
+  - **Parakeet** (by NVIDIA) is the fastest: under a tenth of a second for ten seconds of speech, and often more accurate than Apple's model. It covers English and 24 other European languages and is a 490 MB download. Needs a Mac with Apple silicon.
+  - **Whisper** (by OpenAI) understands about 100 languages, including Amharic, Arabic, Hindi and Japanese. Choose Small (217 MB) or Large v3 Turbo (627 MB).
+- **Any talk key you like.** Set one key (Right ⌥, fn), a combination (⌃⌥), a key with a modifier (⌥ Space), or a function key. Press the keys and Sotto records them. In combinations like ⌥ Space, Sotto swallows the key, so no stray space lands in your document.
+- **Snippets.** Say a short trigger, such as "my address", and Sotto types the full text.
+- **Corrections in your Dictionary.** Tell Sotto what it keeps mishearing ("so toe" → "Sotto") and it fixes it every time.
+- **Clean-up levels.** None, Light or Medium: decide how much Sotto tidies what you said.
+- **Formats for the app you're in.** Clean-up knows whether you're writing in Mail, Slack or a code editor.
+- **Light, Dark or System appearance**, in Settings › General.
+- **History you can use.** Search it, copy any dictation, undo a clean-up to get your original words back, delete entries, or export everything.
+
+### Improved
+- **A redesigned window.** A Home page with your recent dictations, stats and tips, separate pages for Insights, Dictionary, Snippets and Style, and a sidebar that collapses to icons. Settings now open in their own panel.
+- **A calmer look.** Flat, cool monochrome surfaces, cleaner icons, and scrollbars that stay out of the way.
+- **Modern controls.** New switches, selectors and menus throughout.
+- **Quicker clean-up.** Sotto gets Apple Intelligence ready while you're still talking.
+
+### Fixed
+- Info bubbles now show readable text in dark mode.
+
+### Good to know
+- If you used Right ⌥, Right ⌘ or Right ⌃ as your talk key, it carries over.
+- The app download is larger (about 57 MB) because of the new speech engines. The speech models themselves are downloaded only if you choose them.
+
+## 0.1.1
+
+- A layered app icon that looks right in every macOS icon style: light, dark, clear and tinted.
+- The hands-free lock in the recording pill now uses the system's lock symbol.
+- Smaller download: debug information is no longer included in the app.
+
+## 0.1.0
+
+The first release of Sotto: hold a key, speak, let go, and clean text lands at your cursor in any Mac app.
+
+- On-device speech and clean-up by default: free, private, and works offline (macOS 26 or later).
+- Optional cloud engines (Groq, Gemini, OpenAI, Deepgram), with your Mac as the fallback.
+- Styles per app, voice commands ("Sotto, make this more formal"), and custom words.
+- Runs on Apple silicon and Intel, macOS 14 or later.
