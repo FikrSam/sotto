@@ -132,35 +132,33 @@ private struct GeneralSettings: View {
     @AppStorage(Prefs.handsFree) private var handsFree = true
     @AppStorage(Prefs.sounds) private var sounds = true
     @AppStorage(Prefs.language) private var language = "auto"
+    @AppStorage(Prefs.theme) private var theme = AppTheme.system.rawValue
 
     var body: some View {
         SettingsGroup {
-            SettingRow(title: "Talk key", detail: "Hold it to talk, let go to paste.") {
-                Picker("", selection: Binding(get: { app.talkKey }, set: { app.setTalkKey($0) })) {
-                    ForEach(TalkKey.allCases) { Text($0.label).tag($0) }
-                }
-                .labelsHidden()
-                .fixedSize()
+            SettingRow(title: "Appearance", detail: "Match your Mac, or always light or dark.") {
+                SegmentedControl(options: AppTheme.allCases.map { ($0.rawValue, $0.title) }, selection: $theme)
+            }
+            RowDivider()
+            SettingRow(title: "Talk key", detail: "Hold it to talk, let go to paste. Click to set any key or combination.") {
+                ShortcutRecorder()
             }
             RowDivider()
             SettingRow(title: "Hands-free", detail: "Double-tap the key to keep listening. Tap again to stop.") {
-                Toggle("", isOn: $handsFree).labelsHidden().toggleStyle(.switch)
+                Toggle("", isOn: $handsFree).labelsHidden().toggleStyle(MonoSwitch())
             }
             RowDivider()
             SettingRow(title: "Language", detail: "Auto-detect works for most people.") {
-                Picker("", selection: $language) {
-                    ForEach(Prefs.languages, id: \.code) { Text($0.name).tag($0.code) }
-                }
-                .labelsHidden()
-                .fixedSize()
+                MenuPicker(options: Prefs.languages.map { ($0.code, $0.name) }, selection: $language)
             }
             RowDivider()
             SettingRow(title: "Sounds", detail: "A soft tick when Sotto starts and stops listening.") {
-                Toggle("", isOn: $sounds).labelsHidden().toggleStyle(.switch)
+                Toggle("", isOn: $sounds).labelsHidden().toggleStyle(MonoSwitch())
             }
         }
         // The on-device model is per language.
         .onChange(of: language) { Task { await app.refreshOnDevice() } }
+        .onChange(of: theme) { AppTheme.apply(AppTheme(rawValue: theme) ?? .system) }
     }
 }
 
@@ -173,20 +171,20 @@ private struct SystemSettings: View {
         SettingsGroup {
             SettingRow(title: "Open at login") {
                 Toggle("", isOn: Binding(get: { app.launchAtLogin }, set: { app.launchAtLogin = $0 }))
-                    .labelsHidden().toggleStyle(.switch)
+                    .labelsHidden().toggleStyle(MonoSwitch())
             }
             RowDivider()
             SettingRow(title: "Voice commands", detail: "Say “Sotto, make this more formal” to rewrite selected text.") {
-                Toggle("", isOn: $commands).labelsHidden().toggleStyle(.switch)
+                Toggle("", isOn: $commands).labelsHidden().toggleStyle(MonoSwitch())
             }
             RowDivider()
             SettingRow(title: "Instant start", detail: "Keeps the mic ready so nothing is cut off. macOS shows the mic dot the whole time.") {
                 Toggle("", isOn: Binding(get: { Prefs.bool(Prefs.instantStart) }, set: { app.setInstantStart($0) }))
-                    .labelsHidden().toggleStyle(.switch)
+                    .labelsHidden().toggleStyle(MonoSwitch())
             }
             RowDivider()
             SettingRow(title: "Show words while speaking", detail: "Shows your words in the pill as you talk.") {
-                Toggle("", isOn: $liveWords).labelsHidden().toggleStyle(.switch)
+                Toggle("", isOn: $liveWords).labelsHidden().toggleStyle(MonoSwitch())
                     .disabled(app.onDeviceState != .installed)
             }
         }
@@ -229,6 +227,9 @@ private struct AboutSettings: View {
             }
             RowDivider()
             SettingRow(title: "Icons", detail: "SF Symbols, by Apple.") { EmptyView() }
+            RowDivider()
+            SettingRow(title: "Speech models",
+                       detail: "Parakeet TDT v3 by NVIDIA, CC-BY-4.0, run with FluidAudio (Apache 2.0). Whisper by OpenAI, MIT, run with WhisperKit by Argmax (MIT).") { EmptyView() }
         }
     }
 }

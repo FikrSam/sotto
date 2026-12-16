@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import Combine
 import OSLog
 import ServiceManagement
 import UniformTypeIdentifiers
@@ -52,18 +53,22 @@ final class AppState: ObservableObject {
         didSet { UserDefaults.standard.set(fnReady, forKey: Prefs.fnReady) }
     }
 
-    var talkKey: TalkKey { Prefs.currentTalkKey }
-    var isReady: Bool { engineReady && micGranted && accessibilityGranted && (talkKey != .fn || fnReady) }
-    var setupTotal: Int { talkKey == .fn ? 4 : 3 }
+    /// The talk shortcut: any modifier(s), optionally with one key.
+    @Published private(set) var shortcut = Shortcut.current
+    /// fn needs a one-time change in Keyboard settings.
+    private var usesFn: Bool { shortcut.mods.contains(.fn) }
+    var isReady: Bool { engineReady && micGranted && accessibilityGranted && (!usesFn || fnReady) }
+    var setupTotal: Int { usesFn ? 4 : 3 }
     var setupRemaining: Int {
-        [engineReady, micGranted, accessibilityGranted, talkKey != .fn || fnReady].filter { !$0 }.count
+        [engineReady, micGranted, accessibilityGranted, !usesFn || fnReady].filter { !$0 }.count
     }
 
     /// The chosen provider can transcribe right now.
     var engineReady: Bool { ready(provider) }
 
     func ready(_ p: Provider) -> Bool {
-        p.needsKey ? hasKey(p) : onDeviceState == .installed
+        if let model = p.localModel { return LocalModels.shared.isInstalled(model) }
+        return p.needsKey ? hasKey(p) : onDeviceState == .installed
     }
 
     func hasKey(_ p: Provider) -> Bool { !(keys[p] ?? "").isEmpty }
@@ -74,6 +79,7 @@ final class AppState: ObservableObject {
     }
 
     private lazy var pill = PillController(state: self)
+    private var modelWatch: AnyCancellable?
     private let recorder = AudioRecorder()
     private let hotkey = HotkeyMonitor()
     private var meter: Timer?
@@ -96,6 +102,7 @@ final class AppState: ObservableObject {
 
     func boot() {
         Prefs.registerDefaults()
+        AppTheme.apply()
         #if DEBUG
         demo = UserDefaults.standard.bool(forKey: "demo")
         #endif
@@ -110,13 +117,16 @@ final class AppState: ObservableObject {
             keys[p] = Keychain.read(p.keychainAccount) ?? ""
         }
         fnReady = Prefs.bool(Prefs.fnReady)
+        // Downloaded models change what "ready" means.
+        modelWatch = LocalModels.shared.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        warmLocalModel()
 
         recorder.alwaysWarm = Prefs.bool(Prefs.instantStart)
 
         hotkey.onDown = { [weak self] in self?.keyDown() }
         hotkey.onUp = { [weak self] in self?.keyUp() }
         hotkey.onOtherKey = { [weak self] code in self?.otherKey(code) }
-        hotkey.start(key: talkKey)
+        hotkey.start(shortcut)
 
         refreshPermissions()
         permissionTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
@@ -137,6 +147,12 @@ final class AppState: ObservableObject {
     func selectProvider(_ p: Provider) {
         provider = p
         UserDefaults.standard.set(p.rawValue, forKey: Prefs.provider)
+        warmLocalModel()
+    }
+
+    /// Loads a downloaded model into memory, so dictation doesn't wait for it.
+    func warmLocalModel() {
+        if let model = provider.localModel { LocalModels.shared.warm(model) }
     }
 
     func refreshOnDevice() async {
@@ -174,7 +190,7 @@ final class AppState: ObservableObject {
     func refreshPermissions() {
         let ax = Permissions.accessibility
         if ax && !accessibilityGranted {
-            hotkey.start(key: talkKey) // monitors only receive keys once trusted
+            hotkey.start(shortcut) // the keyboard tap only works once trusted
         }
         accessibilityGranted = ax
         micGranted = Permissions.microphone == .authorized
@@ -187,11 +203,15 @@ final class AppState: ObservableObject {
         objectWillChange.send()
     }
 
-    func setTalkKey(_ key: TalkKey) {
-        UserDefaults.standard.set(key.rawValue, forKey: Prefs.talkKey)
-        hotkey.start(key: key)
-        objectWillChange.send()
+    func setShortcut(_ new: Shortcut) {
+        shortcut = new
+        new.save()
+        hotkey.start(new)
     }
+
+    /// While the shortcut recorder listens, the old shortcut mustn't start dictation.
+    func pauseHotkey() { hotkey.stop() }
+    func resumeHotkey() { hotkey.start(shortcut) }
 
     func requestMicrophone() {
         Permissions.requestMicrophone { [weak self] _ in self?.refreshPermissions() }

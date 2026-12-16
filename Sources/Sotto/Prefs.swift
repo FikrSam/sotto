@@ -1,37 +1,39 @@
 import AppKit
 import Security
 
-enum TalkKey: String, CaseIterable, Identifiable {
-    case fn, rightOption, rightCommand, rightControl
-
+/// Sotto's own light/dark choice, independent of the Mac's.
+enum AppTheme: String, CaseIterable, Identifiable {
+    case system, light, dark
     var id: String { rawValue }
 
-    var label: String {
+    var title: String {
         switch self {
-        case .fn: return "fn"
-        case .rightOption: return "Right ⌥"
-        case .rightCommand: return "Right ⌘"
-        case .rightControl: return "Right ⌃"
+        case .system: return "System"
+        case .light: return "Light"
+        case .dark: return "Dark"
         }
     }
 
-    var keyCode: UInt16 {
+    /// nil follows the Mac's setting.
+    var appearance: NSAppearance? {
         switch self {
-        case .fn: return 63
-        case .rightOption: return 61
-        case .rightCommand: return 54
-        case .rightControl: return 62
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
         }
     }
 
-    /// Uses device-specific modifier bits so the left-hand key doesn't count.
-    func isDown(_ flags: NSEvent.ModifierFlags) -> Bool {
-        switch self {
-        case .fn: return flags.contains(.function)
-        case .rightOption: return flags.rawValue & 0x40 != 0
-        case .rightCommand: return flags.rawValue & 0x10 != 0
-        case .rightControl: return flags.rawValue & 0x2000 != 0
-        }
+    static var current: AppTheme {
+        AppTheme(rawValue: UserDefaults.standard.string(forKey: Prefs.theme) ?? "") ?? .system
+    }
+
+    /// Applies to every Sotto window and menu at once.
+    static func apply(_ theme: AppTheme = .current) {
+        #if DEBUG
+        // `--args -appearance light|dark` (DevHooks) wins in debug builds.
+        if UserDefaults.standard.string(forKey: "appearance") != nil { return }
+        #endif
+        NSApp.appearance = theme.appearance
     }
 }
 
@@ -78,7 +80,6 @@ enum WritingStyle: String, CaseIterable, Identifiable {
 }
 
 enum Prefs {
-    static let talkKey = "talkKey"
     static let handsFree = "handsFree"
     static let sounds = "sounds"
     static let polish = "polish" // before clean-up levels; read once to migrate
@@ -91,10 +92,11 @@ enum Prefs {
     static let instantStart = "instantStart"
     static let liveWords = "liveWords"
     static let commands = "voiceCommands"
+    static let theme = "theme"
+    static let whisperSize = "whisperSize"
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
-            talkKey: TalkKey.fn.rawValue,
             handsFree: true,
             sounds: true,
             polish: true,
@@ -107,12 +109,10 @@ enum Prefs {
             AppStyles.matchKey: true,
             liveWords: false,
             commands: true,
+            theme: AppTheme.system.rawValue,
         ])
     }
 
-    static var currentTalkKey: TalkKey {
-        TalkKey(rawValue: UserDefaults.standard.string(forKey: talkKey) ?? "") ?? .fn
-    }
 
     /// None, Light or Medium. Older installs that had Polish off start at None.
     static var currentCleanup: Cleanup {

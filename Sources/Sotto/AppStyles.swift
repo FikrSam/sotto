@@ -83,7 +83,7 @@ struct PerAppCard: View {
             VStack(spacing: 0) {
                 CardRow(title: "Match the app",
                         info: "Uses a style for the app you're dictating into, like Email in Mail or AI prompt in Cursor. Other apps use the style above.") {
-                    Toggle("", isOn: $match).labelsHidden().toggleStyle(.switch)
+                    Toggle("", isOn: $match).labelsHidden().toggleStyle(MonoSwitch())
                 }
                 if match {
                     ForEach(installed, id: \.self) { id in
@@ -120,11 +120,8 @@ struct PerAppCard: View {
             }
             Text(AppStyles.name(id)).font(.app(14))
             Spacer()
-            Picker("", selection: Binding(get: { rules[id] ?? .clean }, set: { set(id, $0) })) {
-                ForEach(WritingStyle.allCases) { Text($0.title).tag($0) }
-            }
-            .labelsHidden()
-            .fixedSize()
+            MenuPicker(options: WritingStyle.allCases.map { ($0, $0.title) },
+                       selection: Binding(get: { rules[id] ?? .clean }, set: { set(id, $0) }))
             Button { remove(id) } label: {
                 Icon("close", size: 14).foregroundStyle(.tertiary)
             }

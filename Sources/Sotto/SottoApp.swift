@@ -36,7 +36,7 @@ private struct MenuBarMenu: View {
 
     var body: some View {
         if app.isReady {
-            Text("Hold \(app.talkKey.label) to talk")
+            Text("Hold \(app.shortcut.display) to talk")
         } else {
             Button("Finish setup…") { MainWindowController.shared.show() }
         }

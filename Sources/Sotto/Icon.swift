@@ -43,7 +43,7 @@ struct Icon: View {
         // Providers
         "bolt": "bolt",
         "cloud": "cloud",
-        "waveform": "waveform",
+        "waveform": "waveform", "hare": "hare", "globe": "globe",
         // Actions
         "copy": "doc.on.doc",
         "check": "checkmark.circle",

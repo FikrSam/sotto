@@ -33,7 +33,7 @@ struct HomePage: View {
         HStack(spacing: 10) {
             if app.isReady {
                 Text("Hey \(Self.firstName), hold")
-                Keycap(label: app.talkKey.label, size: 22)
+                ForEach(app.shortcut.parts, id: \.self) { Keycap(label: $0, size: 22) }
                 Text("to talk")
             } else {
                 Text("Hey \(Self.firstName), let's get you set up")
@@ -564,7 +564,7 @@ private struct AddWordSheet: View {
         DialogShell(title: "Add to dictionary", confirm: "Add word", canConfirm: !word.trimmed.isEmpty
                     && (!correct || !heardAs.trimmed.isEmpty), confirmAction: add) {
             SettingRow(title: "Correct a misspelling", detail: "Replace something Sotto keeps getting wrong.") {
-                Toggle("", isOn: $correct).labelsHidden().toggleStyle(.switch)
+                Toggle("", isOn: $correct).labelsHidden().toggleStyle(MonoSwitch())
             }
             .padding(.vertical, -8)
             if correct {
@@ -819,7 +819,7 @@ struct SetupPage: View {
                          info: "Lets Sotto notice the talk key from any app and paste text where your cursor is.") {
                         Button("Allow") { Permissions.requestAccessibility() }.buttonStyle(BrandButtonStyle())
                     }
-                    if app.talkKey == .fn {
+                    if app.shortcut.mods.contains(.fn) {
                         RowDivider()
                         step(4, done: app.fnReady, title: "fn key",
                              info: "In Keyboard settings, set “Press 🌐 key to” to “Do Nothing”, so fn doesn't open emoji or dictation. Or pick another talk key in Settings.") {
@@ -836,7 +836,7 @@ struct SetupPage: View {
             if app.isReady {
                 HStack(spacing: 6) {
                     Text("Hold")
-                    Keycap(label: app.talkKey.label)
+                    ForEach(app.shortcut.parts, id: \.self) { Keycap(label: $0) }
                     Text("anywhere to talk.")
                 }
                 .font(.app(14))

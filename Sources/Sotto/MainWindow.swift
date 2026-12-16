@@ -528,6 +528,9 @@ struct InfoTip: View {
             .popover(isPresented: $shown, arrowEdge: .bottom) {
                 Text(text)
                     .font(.app(13))
+                    // Its own colour: never the colour of what it's attached to
+                    // (a selected card's dark text stayed dark on the popover).
+                    .foregroundStyle(Color(nsColor: .labelColor))
                     .frame(width: 240, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(12)

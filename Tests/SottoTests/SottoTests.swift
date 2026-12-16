@@ -109,3 +109,69 @@ final class TextRulesTests: XCTestCase {
         XCTAssertTrue(prompt.contains("tighten the wording"))
     }
 }
+
+final class ShortcutTests: XCTestCase {
+    private func key(_ code: CGKeyCode, down: Bool, flags: CGEventFlags = []) -> CGEvent {
+        let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)!
+        e.flags = flags
+        return e
+    }
+
+    private func modifiers(_ bits: UInt64, keyCode: CGKeyCode) -> CGEvent {
+        let e = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true)!
+        e.type = .flagsChanged
+        e.flags = CGEventFlags(rawValue: bits)
+        return e
+    }
+
+    func testModifierOnlyShortcutStartsAndStopsAndPassesThrough() {
+        let m = HotkeyMonitor()
+        var log: [String] = []
+        m.onDown = { log.append("down") }
+        m.onUp = { log.append("up") }
+        m.configure(Shortcut(mods: [.rightOption]))
+        let press = modifiers(CGEventFlags.maskAlternate.rawValue | ModKey.rightOption.bit, keyCode: 61)
+        XCTAssertTrue(m.handle(.flagsChanged, press) != nil, "modifier events are never swallowed")
+        XCTAssertTrue(m.handle(.flagsChanged, modifiers(0, keyCode: 61)) != nil)
+        XCTAssertEqual(log, ["down", "up"])
+    }
+
+    func testLeftOptionDoesNotTriggerRightOption() {
+        let m = HotkeyMonitor()
+        var downs = 0
+        m.onDown = { downs += 1 }
+        m.configure(Shortcut(mods: [.rightOption]))
+        _ = m.handle(.flagsChanged, modifiers(CGEventFlags.maskAlternate.rawValue | ModKey.leftOption.bit, keyCode: 58))
+        XCTAssertEqual(downs, 0)
+    }
+
+    func testComboWithKeySwallowsTheKey() {
+        let m = HotkeyMonitor()
+        var log: [String] = []
+        m.onDown = { log.append("down") }
+        m.onUp = { log.append("up") }
+        m.configure(Shortcut(mods: [.leftOption], key: 49, keyName: "Space"))
+        let opt = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | ModKey.leftOption.bit)
+        XCTAssertTrue(m.handle(.keyDown, key(49, down: true, flags: opt)) == nil, "the space mustn't be typed")
+        XCTAssertTrue(m.handle(.keyDown, key(49, down: true, flags: opt)) == nil, "auto-repeat swallowed too")
+        XCTAssertTrue(m.handle(.keyUp, key(49, down: false, flags: opt)) == nil)
+        XCTAssertEqual(log, ["down", "up"])
+        XCTAssertTrue(m.handle(.keyDown, key(49, down: true)) != nil, "a plain space still types")
+    }
+
+    func testFunctionKeyAloneIgnoresTheFnFlagItCarries() {
+        let m = HotkeyMonitor()
+        var downs = 0
+        m.onDown = { downs += 1 }
+        m.configure(Shortcut(mods: [], key: 96, keyName: "F5"))
+        XCTAssertTrue(m.handle(.keyDown, key(96, down: true, flags: .maskSecondaryFn)) == nil)
+        XCTAssertEqual(downs, 1)
+    }
+
+    func testDisplayAndMigrationNames() {
+        XCTAssertEqual(Shortcut(mods: [.rightOption]).display, "Right ⌥")
+        XCTAssertEqual(Shortcut(mods: [.leftControl, .leftOption]).display, "⌃ ⌥")
+        XCTAssertEqual(Shortcut(mods: [.leftOption], key: 49, keyName: "Space").display, "⌥ Space")
+        XCTAssertTrue(Shortcut.fn.isFnOnly)
+    }
+}
