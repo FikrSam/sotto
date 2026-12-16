@@ -3,11 +3,15 @@ import SwiftUI
 /// Pick what turns speech into text: free providers first, then paid.
 struct SpeechPage: View {
     @EnvironmentObject var app: AppState
+    @ObservedObject private var models = LocalModels.shared
     @AppStorage(Prefs.fallback) private var fallback = true
+    var showsHeader = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            PageHeader("Speech", subtitle: "Choose what turns your voice into text.")
+            if showsHeader {
+                PageHeader("Speech", subtitle: "Choose what turns your voice into text.")
+            }
 
             group("Free", Provider.free)
             group("Paid", Provider.paid)
@@ -19,7 +23,7 @@ struct SpeechPage: View {
                     VStack(spacing: 0) {
                         CardRow(title: "Fall back to this Mac",
                                 info: "If \(app.provider.name) is offline, out of free quota or the key stops working, Sotto uses Apple's on-device model instead. Free, and works offline.") {
-                            Toggle("", isOn: $fallback).labelsHidden().toggleStyle(.switch)
+                            Toggle("", isOn: $fallback).labelsHidden().toggleStyle(MonoSwitch())
                         }
                         if fallback && app.onDeviceState != .installed {
                             RowDivider()
@@ -31,12 +35,16 @@ struct SpeechPage: View {
             } else {
                 Card(padding: 14) {
                     VStack(spacing: 0) {
-                        ModelRow()
+                        if let model = app.provider.localModel {
+                            LocalModelRow(model: model).id(model)
+                        } else {
+                            ModelRow()
+                        }
                         RowDivider()
                         CardRow(title: "Polish on this Mac",
                                 info: "Polish (filler words, punctuation, your style) runs on Apple Intelligence's on-device model. Turn Apple Intelligence on in System Settings to use it.") {
                             Text(OnDevicePolish.isAvailable ? "On" : "Needs Apple Intelligence")
-                                .font(.system(size: 13))
+                                .font(.app(13))
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -44,7 +52,10 @@ struct SpeechPage: View {
                 }
             }
         }
-        .task { await app.refreshOnDevice() }
+        .task {
+            await app.refreshOnDevice()
+            models.refresh()
+        }
     }
 
     private func group(_ title: String, _ providers: [Provider]) -> some View {
@@ -61,6 +72,15 @@ struct SpeechPage: View {
     }
 
     private func status(_ p: Provider) -> String {
+        if let model = p.localModel {
+            switch models.state(model) {
+            case .installed: return "Ready"
+            case .downloading(let f): return "Downloading \(Int(f * 100))%"
+            case .preparing: return "Setting up…"
+            case .missing: return "\(models.size(model)) MB download"
+            case .unsupported: return "Needs Apple silicon"
+            }
+        }
         if p == .onDevice {
             switch app.onDeviceState {
             case .installed: return "Ready"
@@ -89,9 +109,9 @@ private struct ProviderTile: View {
                 }
                 Spacer(minLength: 16)
                 Text(provider.name)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.app(15, .semibold))
                 Text(status)
-                    .font(.system(size: 12))
+                    .font(.app(12))
                     .opacity(0.65)
                     .padding(.top, 2)
             }
@@ -114,9 +134,9 @@ private struct ModelRow: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 InfoLabel("Speech model", info: "Apple's on-device speech model for your language. Downloaded once from Apple and shared with the system. Pick the language on the Style page.")
-                    .font(.system(size: 14))
+                    .font(.app(14))
                 Text(detail)
-                    .font(.system(size: 12))
+                    .font(.app(12))
                     .foregroundStyle(.secondary)
             }
             Spacer()
@@ -146,6 +166,79 @@ private struct ModelRow: View {
     }
 }
 
+/// A downloadable model: get it, watch it download, choose a size, remove it.
+private struct LocalModelRow: View {
+    @ObservedObject private var models = LocalModels.shared
+    @AppStorage(Prefs.whisperSize) private var size = WhisperSize.turbo.rawValue
+    let model: LocalModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    InfoLabel("Speech model", info: info)
+                        .font(.app(14))
+                    Text(detail)
+                        .font(.app(12))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                switch models.state(model) {
+                case .missing:
+                    Button("Download") { models.download(model) }.buttonStyle(BrandButtonStyle())
+                case .downloading(let fraction):
+                    HStack(spacing: 10) {
+                        ProgressView(value: fraction)
+                            .progressViewStyle(.linear)
+                            .tint(.primary)
+                            .frame(width: 110)
+                        Button("Cancel") { models.cancel(model) }.buttonStyle(QuietButtonStyle())
+                    }
+                case .preparing:
+                    ProgressView().controlSize(.small)
+                case .installed:
+                    Button("Remove") { models.remove(model) }.buttonStyle(QuietButtonStyle())
+                case .unsupported:
+                    EmptyView()
+                }
+            }
+            .frame(minHeight: 54)
+
+            if model == .whisper {
+                RowDivider()
+                CardRow(title: "Size",
+                        info: "Small (217 MB) is quicker on older Macs. Large v3 Turbo (627 MB) is the most accurate. Each size is a separate download.") {
+                    MenuPicker(options: WhisperSize.allCases.map { ($0.rawValue, "\($0.title), \($0.megabytes) MB") },
+                               selection: $size)
+                }
+                .onChange(of: size) { _, new in
+                    models.setWhisperSize(WhisperSize(rawValue: new) ?? .turbo)
+                }
+            }
+        }
+    }
+
+    private var info: String {
+        switch model {
+        case .parakeet:
+            return "Parakeet TDT v3 by NVIDIA (CC-BY-4.0), run with FluidAudio. Downloaded once from Hugging Face, then it never leaves your Mac and works offline."
+        case .whisper:
+            return "Whisper by OpenAI (MIT), run with WhisperKit by Argmax. Downloaded once from Hugging Face, then it never leaves your Mac and works offline."
+        }
+    }
+
+    private var detail: String {
+        if let error = models.errors[model] { return error }
+        switch models.state(model) {
+        case .installed: return "Installed. Works offline."
+        case .downloading(let f): return "Downloading… \(Int(f * 100))% of \(models.size(model)) MB"
+        case .preparing: return "Setting up for your Mac. This takes a minute the first time."
+        case .missing: return "One-time download, \(models.size(model)) MB."
+        case .unsupported: return "Needs a Mac with Apple silicon."
+        }
+    }
+}
+
 /// API key for the selected cloud provider.
 private struct KeyCard: View {
     @EnvironmentObject var app: AppState
@@ -167,7 +260,7 @@ private struct KeyCard: View {
                                 Text("Get a key")
                                 Icon("external", size: 14)
                             }
-                            .font(.system(size: 12.5, weight: .medium))
+                            .font(.app(12.5, .medium))
                             .foregroundStyle(Color.secondary)
                         }
                         .tint(.secondary)
@@ -177,7 +270,7 @@ private struct KeyCard: View {
                     SecureField(app.hasKey(provider) ? "Saved. Paste a new key to replace it." : provider.keyPlaceholder,
                                 text: $key)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 14))
+                        .font(.app(14))
                         .padding(.horizontal, 14)
                         .frame(height: 38)
                         .sunken()
@@ -191,7 +284,7 @@ private struct KeyCard: View {
                     }
                 }
                 if let status {
-                    Text(status).font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text(status).font(.app(12)).foregroundStyle(.secondary)
                 }
             }
         }
@@ -222,15 +315,20 @@ struct EngineStepAction: View {
     var body: some View {
         HStack(spacing: 10) {
             Text(app.provider.name)
-                .font(.system(size: 13))
+                .font(.app(13))
                 .foregroundStyle(.secondary)
-            if app.provider == .onDevice && app.onDeviceState == .missing {
+            if let model = app.provider.localModel, LocalModels.shared.state(model) == .missing {
+                Button("Download") { LocalModels.shared.download(model) }.buttonStyle(BrandButtonStyle())
+            } else if let model = app.provider.localModel, LocalModels.shared.state(model) != .installed {
+                ProgressView().controlSize(.small)
+            } else if app.provider == .onDevice && app.onDeviceState == .missing {
                 Button("Download") { app.downloadOnDeviceModel() }.buttonStyle(BrandButtonStyle())
             } else if app.provider == .onDevice && app.onDeviceState == .downloading {
                 ProgressView().controlSize(.small)
             } else {
                 Button(app.provider.needsKey ? "Add key" : "Choose") {
-                    WindowModel.shared.page = .speech
+                    WindowModel.shared.settingsSection = .speech
+                    WindowModel.shared.showSettings = true
                 }
                 .buttonStyle(BrandButtonStyle())
             }
@@ -242,7 +340,7 @@ struct EngineStepAction: View {
 struct QuietButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13, weight: .semibold))
+            .font(.app(13, .semibold))
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
             .lifted(Radius.inner, fill: .tile, depth: configuration.isPressed ? 0.1 : 0.3)

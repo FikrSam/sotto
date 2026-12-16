@@ -8,16 +8,27 @@ struct EngineError: LocalizedError {
 
 /// Where speech becomes text. Free ones first.
 enum Provider: String, CaseIterable, Identifiable {
-    case onDevice, groq, gemini, openai, deepgram
+    case onDevice, parakeet, whisper, groq, gemini, openai, deepgram
 
     var id: String { rawValue }
 
-    static let free: [Provider] = [.onDevice, .groq, .gemini]
+    static let free: [Provider] = [.onDevice, .parakeet, .whisper, .groq, .gemini]
+
+    /// Downloaded models that run on this Mac.
+    var localModel: LocalModel? {
+        switch self {
+        case .parakeet: return .parakeet
+        case .whisper: return .whisper
+        default: return nil
+        }
+    }
     static let paid: [Provider] = [.openai, .deepgram]
 
     var name: String {
         switch self {
-        case .onDevice: return "On this Mac"
+        case .onDevice: return "Apple"
+        case .parakeet: return "Parakeet"
+        case .whisper: return "Whisper"
         case .groq: return "Groq"
         case .gemini: return "Gemini"
         case .openai: return "OpenAI"
@@ -27,7 +38,9 @@ enum Provider: String, CaseIterable, Identifiable {
 
     var tagline: String {
         switch self {
-        case .onDevice: return "No account needed"
+        case .onDevice: return "Built into macOS"
+        case .parakeet: return "Fastest, on this Mac"
+        case .whisper: return "Most languages, on this Mac"
         case .groq: return "Whisper, very fast"
         case .gemini: return "Google AI Studio"
         case .openai: return "GPT-4o Transcribe"
@@ -38,6 +51,8 @@ enum Provider: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .onDevice: return "laptop"
+        case .parakeet: return "hare"
+        case .whisper: return "globe"
         case .groq: return "bolt"
         case .gemini: return "sparkles"
         case .openai: return "cloud"
@@ -49,6 +64,10 @@ enum Provider: String, CaseIterable, Identifiable {
         switch self {
         case .onDevice:
             return "Apple's speech model, running on your Mac. Free, private and works offline. Needs macOS 26 or later and a one-time model download. Polish uses Apple Intelligence when it's turned on."
+        case .parakeet:
+            return "NVIDIA's Parakeet TDT v3, running on your Mac's Neural Engine. Very fast and accurate, private and offline. English and 24 other European languages. One-time download of about 490 MB. Needs Apple silicon."
+        case .whisper:
+            return "OpenAI's Whisper, running on your Mac. Private and offline, and understands about 100 languages, including Amharic, Arabic, Hindi and Japanese. One-time download; pick a size below."
         case .groq:
             return "Whisper Large v3 Turbo on Groq. Free tier with daily limits (about 2,000 requests a day). Needs a free key."
         case .gemini:
@@ -60,11 +79,11 @@ enum Provider: String, CaseIterable, Identifiable {
         }
     }
 
-    var needsKey: Bool { self != .onDevice }
+    var needsKey: Bool { self != .onDevice && localModel == nil }
 
     var keyURL: URL? {
         switch self {
-        case .onDevice: return nil
+        case .onDevice, .parakeet, .whisper: return nil
         case .groq: return URL(string: "https://console.groq.com/keys")
         case .gemini: return URL(string: "https://aistudio.google.com/apikey")
         case .openai: return URL(string: "https://platform.openai.com/api-keys")
@@ -74,7 +93,7 @@ enum Provider: String, CaseIterable, Identifiable {
 
     var keyPlaceholder: String {
         switch self {
-        case .onDevice: return ""
+        case .onDevice, .parakeet, .whisper: return ""
         case .groq: return "gsk_…"
         case .gemini: return "AIza…"
         case .openai: return "sk-…"
@@ -93,6 +112,9 @@ enum Engine {
         switch provider {
         case .onDevice:
             return try await OnDevice.transcribe(audio, language: language, vocabulary: vocabulary)
+        case .parakeet, .whisper:
+            return try await LocalModels.shared.transcribe(provider.localModel!, audio: audio,
+                                                           language: language, vocabulary: vocabulary)
         case .groq:
             return try await OpenAIStyle.transcribe(base: OpenAIStyle.groq, key: key, model: "whisper-large-v3-turbo",
                                                     audio: audio, language: language, vocabulary: vocabulary)
@@ -109,7 +131,7 @@ enum Engine {
     /// Cheap call to confirm a key works.
     static func verify(_ provider: Provider, key: String) async throws {
         switch provider {
-        case .onDevice: return
+        case .onDevice, .parakeet, .whisper: return
         case .groq: _ = try await HTTP.get(OpenAIStyle.groq.appendingPathComponent("models"), bearer: key)
         case .openai: _ = try await HTTP.get(OpenAIStyle.openai.appendingPathComponent("models"), bearer: key)
         case .gemini: _ = try await Gemini.listModels(key: key)
@@ -127,8 +149,9 @@ enum Engine {
 /// Apple's on-device model when Apple Intelligence is on. Free either way.
 enum Polish {
     static func run(_ raw: String, provider: Provider, groqKey: String,
-                    style: WritingStyle, vocabulary: [String]) async -> String? {
-        let system = Polisher.systemPrompt(style: style, vocabulary: vocabulary)
+                    style: WritingStyle, cleanup: Cleanup = .light, vocabulary: [String],
+                    app: String? = nil) async -> String? {
+        let system = Polisher.systemPrompt(style: style, cleanup: cleanup, vocabulary: vocabulary, app: app)
         let user = Polisher.userPrompt(raw)
         var reply: String?
         if provider == .groq, !groqKey.isEmpty {
@@ -144,7 +167,8 @@ enum Polish {
 
 /// Turns raw speech-to-text into the text the speaker meant to write.
 enum Polisher {
-    static func systemPrompt(style: WritingStyle, vocabulary: [String]) -> String {
+    static func systemPrompt(style: WritingStyle, cleanup: Cleanup = .light, vocabulary: [String],
+                             app: String? = nil) -> String {
         var prompt = """
         You clean up dictated text. The user message contains a raw speech-to-text transcript between <dictation> tags. Return the text the speaker meant to write.
 
@@ -159,6 +183,8 @@ enum Polisher {
 
         Style: \(style.instruction)
         """
+        if let extra = cleanup.instruction { prompt += "\n" + extra }
+        if let app, !app.isEmpty { prompt += "\nThe speaker is writing in \(app); format for it." }
         if !vocabulary.isEmpty {
             prompt += "\nSpell these exactly as written: \(vocabulary.joined(separator: ", "))."
         }

@@ -7,10 +7,14 @@ import SwiftUI
 @MainActor
 final class WindowModel: ObservableObject {
     static let shared = WindowModel()
-    @Published var page: Page = .dashboard
+    @Published var page: Page = .home
     @Published var collapsed = UserDefaults.standard.bool(forKey: "sidebarCollapsed") {
         didSet { UserDefaults.standard.set(collapsed, forKey: "sidebarCollapsed") }
     }
+
+    /// Settings opens as a sheet over the window, like a pro Mac app.
+    @Published var showSettings = false
+    @Published var settingsSection: SettingsSection = .general
 
     func toggleSidebar() { collapsed.toggle() }
 }
@@ -35,9 +39,9 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSToolbarDelegate 
             w.backgroundColor = .clear
             w.isReleasedWhenClosed = false
             w.contentMinSize = NSSize(width: 860, height: 620)
-            w.setContentSize(NSSize(width: 1000, height: 760))
+            w.setContentSize(NSSize(width: 1200, height: 800))
             w.center()
-            w.setFrameAutosaveName("SottoMainWindow")
+            w.setFrameAutosaveName("SottoHub")
             w.delegate = self
 
             // A unified toolbar gives a taller title bar, with the sidebar
@@ -53,9 +57,9 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSToolbarDelegate 
             // When the sidebar is hidden, the page title moves into the title bar.
             let model = WindowModel.shared
             model.$collapsed.combineLatest(model.$page)
-                .sink { [weak w] collapsed, page in
+                .sink { [weak w] _, page in
                     w?.title = page.title
-                    w?.titleVisibility = collapsed ? .visible : .hidden
+                    w?.titleVisibility = .hidden
                 }
                 .store(in: &observers)
             window = w
@@ -99,28 +103,30 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSToolbarDelegate 
 // MARK: - Shell
 
 enum Page: String, CaseIterable, Identifiable {
-    case dashboard, history, style, words, speech, setup, settings
+    case home, insights, dictionary, snippets, style, speech, setup, settings
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .dashboard: return "Today"
-        case .history: return "History"
+        case .home: return "Home"
+        case .insights: return "Insights"
+        case .dictionary: return "Dictionary"
+        case .snippets: return "Snippets"
         case .style: return "Style"
-        case .words: return "Words"
         case .speech: return "Speech"
         case .setup: return "Setup"
         case .settings: return "Settings"
         }
     }
 
-    /// Solar icon name.
+    /// Icon name (Home shows the logo instead).
     var icon: String {
         switch self {
-        case .dashboard: return "sparkles"
-        case .history: return "history"
+        case .home: return "sparkles"
+        case .insights: return "insights"
+        case .dictionary: return "book"
+        case .snippets: return "snippet"
         case .style: return "pen"
-        case .words: return "book"
         case .speech: return "microphone"
         case .setup: return "checklist"
         case .settings: return "settings"
@@ -134,32 +140,38 @@ struct MainView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            if !model.collapsed {
-                Sidebar(page: $model.page)
-                    .frame(width: 224)
-                    .transition(.move(edge: .leading).combined(with: .opacity))
-            }
+            Sidebar(page: $model.page, compact: model.collapsed)
+                .frame(width: model.collapsed ? 68 : 232)
 
+            // Pages sit on an inset panel, a step lighter than the window.
             ScrollView {
                 Group {
                     switch model.page {
-                    case .dashboard: DashboardPage(page: $model.page)
-                    case .history: HistoryPage()
+                    case .home: HomePage(page: $model.page)
+                    case .insights: InsightsPage()
+                    case .dictionary: DictionaryPage()
+                    case .snippets: SnippetsPage()
                     case .style: StylePage()
-                    case .words: WordsPage()
-                    case .speech: SpeechPage()
                     case .setup: SetupPage()
-                    case .settings: SettingsPage()
+                    case .speech, .settings: SetupPage() // these live in the Settings sheet
                     }
                 }
-                .padding(.horizontal, 36)
-                .padding(.bottom, 36)
-                .frame(maxWidth: 860, alignment: .topLeading)
+                .padding(.horizontal, 44)
+                .padding(.top, 36)
+                .padding(.bottom, 44)
+                .frame(maxWidth: 1080, alignment: .topLeading)
                 .frame(maxWidth: .infinity, alignment: .top)
+                .subtleScrollbars()
             }
             .scrollIndicators(.automatic)
+            .background(RoundedRectangle(cornerRadius: Radius.container, style: .circular).fill(Color.sheet))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.container, style: .circular))
+            .padding(.top, 52)
+            .padding(.trailing, 10)
+            .padding(.bottom, 10)
         }
-        .animation(.spring(duration: 0.32, bounce: 0.08), value: model.collapsed)
+        .animation(.spring(duration: 0.3, bounce: 0.05), value: model.collapsed)
+        .tint(Color.control) // monochrome controls
         .background(Color.wash)
         .background(VisualEffect().ignoresSafeArea())
         .background {
@@ -167,13 +179,23 @@ struct MainView: View {
                 .keyboardShortcut("s", modifiers: [.control, .command])
                 .opacity(0)
                 .allowsHitTesting(false)
+            Button("Settings") { model.showSettings = true }
+                .keyboardShortcut(",", modifiers: .command)
+                .opacity(0)
+                .allowsHitTesting(false)
         }
         .ignoresSafeArea()
+        .sheet(isPresented: $model.showSettings) {
+            SettingsSheet().environmentObject(app)
+        }
         .onAppear {
             #if DEBUG
             // `open Sotto.app --args -page style` opens straight to a page.
             if let p = Page(rawValue: UserDefaults.standard.string(forKey: "page") ?? "") {
-                model.page = p
+                if p == .settings || p == .speech {
+                    model.settingsSection = p == .speech ? .speech : .general
+                    model.showSettings = true
+                } else { model.page = p }
                 return
             }
             #endif
@@ -184,134 +206,117 @@ struct MainView: View {
 
 private struct Sidebar: View {
     @EnvironmentObject var app: AppState
+    @ObservedObject private var model = WindowModel.shared
     @Binding var page: Page
+    let compact: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: compact ? .center : .leading, spacing: 4) {
             HStack(spacing: 9) {
                 SottoMarkShape()
                     .fill(Color.brand)
-                    .frame(width: 22, height: 20)
-                Text("Sotto")
-                    .font(.system(size: 21, weight: .semibold))
+                    .frame(width: 24, height: 22)
+                if !compact {
+                    Text("Sotto").font(.app(22, .semibold))
+                }
             }
-            .padding(.leading, 12)
-            .padding(.bottom, 22)
+            .padding(.leading, compact ? 0 : 12)
+            .padding(.bottom, 26)
 
-            ForEach([Page.dashboard, .history, .style, .words, .speech]) { item($0) }
+            ForEach([Page.home, .insights, .dictionary, .snippets, .style]) { p in
+                SidebarItem(title: p.title, icon: p.icon, isLogo: p == .home, selected: page == p,
+                            compact: compact) { page = p }
+            }
             Spacer()
-            StatusBlock(page: $page)
-                .padding(.bottom, 8)
-            item(.settings)
+            if !app.isReady && !compact {
+                StatusBlock(page: $page).padding(.bottom, 10)
+            }
+            Rectangle().fill(Color.line).frame(height: 1).padding(.horizontal, 8).padding(.bottom, 8)
+            SidebarItem(title: "Settings", icon: "settings", isLogo: false, selected: false, compact: compact) {
+                model.settingsSection = .general
+                model.showSettings = true
+            }
+            SidebarItem(title: "Help", icon: "help", isLogo: false, selected: false, compact: compact) {
+                if let url = URL(string: "https://github.com/FikrSam/sotto#readme") { NSWorkspace.shared.open(url) }
+            }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, compact ? 10 : 14)
         .padding(.top, 64)
         .padding(.bottom, 16)
-    }
-
-    private func item(_ p: Page) -> some View {
-        SidebarItem(page: p, selected: page == p) { page = p }
     }
 }
 
 private struct SidebarItem: View {
-    let page: Page
+    let title: String
+    let icon: String
+    let isLogo: Bool
     let selected: Bool
+    let compact: Bool
     let action: () -> Void
     @State private var hover = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 11) {
+            HStack(spacing: 12) {
                 Group {
-                    if page == .dashboard {
-                        // Today is home: it wears the logo.
+                    if isLogo {
                         SottoMarkShape().fill(.foreground).frame(width: 17, height: 15)
                     } else {
-                        Icon(page.icon, size: 18)
+                        Icon(icon, size: 18)
                     }
                 }
                 .frame(width: 20)
-                Text(page.title)
-                    .font(.system(size: 14, weight: selected ? .semibold : .regular))
-                Spacer()
-                // The selected page gets the logo's full stop.
-                Circle()
-                    .fill(Color.brand)
-                    .frame(width: 6, height: 6)
-                    .opacity(selected ? 1 : 0)
-                    .scaleEffect(selected ? 1 : 0.3)
+                if !compact {
+                    Text(title).font(.app(14.5))
+                    Spacer(minLength: 0)
+                }
             }
             .foregroundStyle(selected ? .primary : .secondary)
-            .padding(.horizontal, 12)
-            .frame(height: 36)
+            .padding(.horizontal, compact ? 0 : 12)
+            .frame(width: compact ? 44 : nil, height: 40)
+            .frame(maxWidth: compact ? nil : .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: Radius.inner, style: .circular)
-                .fill(Color.primary.opacity(hover && !selected ? 0.05 : 0)))
+                .fill(Color.primary.opacity(selected ? 0.09 : (hover ? 0.05 : 0))))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(compact ? title : "")
+        .accessibilityLabel(title)
         .onHover { hover = $0 }
-        .animation(.spring(duration: 0.25), value: selected)
     }
 }
 
-/// Live status at the bottom of the sidebar. Doubles as the way into setup.
+/// Shown at the bottom of the sidebar until setup is done.
 private struct StatusBlock: View {
     @EnvironmentObject var app: AppState
     @Binding var page: Page
 
     var body: some View {
-        Button { if !app.isReady { page = .setup } } label: {
+        Button { page = .setup } label: {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text(title).font(.system(size: 13, weight: .semibold))
+                    Text("Finish setup").font(.app(13, .semibold))
                     Spacer()
-                    if app.isReady {
-                        Keycap(label: app.talkKey.label, size: 11)
-                    } else {
-                        Text("\(app.setupTotal - app.setupRemaining) of \(app.setupTotal)")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                    }
+                    Text("\(app.setupTotal - app.setupRemaining) of \(app.setupTotal)")
+                        .font(.app(11.5, .medium))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
                 }
-                if !app.isReady {
-                    // One bar per step, in the logo's shape. Filled when done.
-                    HStack(spacing: 4) {
-                        ForEach(0..<app.setupTotal, id: \.self) { i in
-                            Capsule()
-                                .fill(i < app.setupTotal - app.setupRemaining
-                                      ? Color.brand : Color.primary.opacity(0.12))
-                                .frame(height: 4)
-                        }
+                HStack(spacing: 4) {
+                    ForEach(0..<app.setupTotal, id: \.self) { i in
+                        Capsule()
+                            .fill(i < app.setupTotal - app.setupRemaining ? Color.brand : Color.primary.opacity(0.12))
+                            .frame(height: 4)
                     }
-                } else {
-                    Text(subtitle).font(.system(size: 11.5)).foregroundStyle(.secondary)
                 }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
-            .lifted()
+            .lifted(Radius.inner + 2, fill: .card)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .animation(.spring(duration: 0.3), value: app.setupRemaining)
-    }
-
-    private var title: String {
-        guard app.isReady else { return "Finish setup" }
-        switch app.phase {
-        case .recording: return "Listening…"
-        case .transcribing: return "Writing…"
-        default: return "Ready"
-        }
-    }
-
-    private var subtitle: String {
-        switch app.phase {
-        case .recording, .transcribing: return "Release to paste"
-        default: return "Hold to talk"
-        }
     }
 }
 
@@ -344,26 +349,58 @@ extension Color {
         })
     }
 
-    /// Cream in dark mode, ink in light mode: the logo's two colours.
-    static let brand = adaptive(dark: NSColor(red: 0.957, green: 0.937, blue: 0.902, alpha: 1),
-                                light: NSColor(red: 0.082, green: 0.086, blue: 0.102, alpha: 1))
+    // Cool monochrome: cool whites and slate greys, no hue. Brand colours come later.
+
+    /// White in dark mode, ink in light mode: the logo's two colours.
+    static let brand = adaptive(dark: NSColor(red: 0.945, green: 0.953, blue: 0.965, alpha: 1),
+                                light: NSColor(red: 0.067, green: 0.075, blue: 0.090, alpha: 1))
     /// Text on top of `brand`.
-    static let onBrand = adaptive(dark: NSColor(red: 0.082, green: 0.086, blue: 0.102, alpha: 1),
-                                  light: NSColor(red: 0.957, green: 0.937, blue: 0.902, alpha: 1))
-    /// Warm tint over the frosted window.
-    static let wash = adaptive(dark: NSColor(red: 0.10, green: 0.094, blue: 0.086, alpha: 0.62),
-                               light: NSColor(red: 0.957, green: 0.937, blue: 0.902, alpha: 0.7))
-    /// Soft glass panel.
-    static let card = adaptive(dark: NSColor(red: 0.17, green: 0.163, blue: 0.154, alpha: 0.96),
-                               light: NSColor(red: 0.995, green: 0.99, blue: 0.978, alpha: 0.97))
+    static let onBrand = adaptive(dark: NSColor(red: 0.067, green: 0.075, blue: 0.090, alpha: 1),
+                                  light: NSColor(red: 0.973, green: 0.978, blue: 0.985, alpha: 1))
+    /// Cool tint over the frosted window.
+    static let wash = adaptive(dark: NSColor(red: 0.075, green: 0.082, blue: 0.095, alpha: 0.66),
+                               light: NSColor(red: 0.925, green: 0.937, blue: 0.953, alpha: 0.74))
+    /// The inset panel pages sit on.
+    static let sheet = adaptive(dark: NSColor(red: 0.110, green: 0.118, blue: 0.130, alpha: 1),
+                                light: NSColor(red: 0.973, green: 0.977, blue: 0.983, alpha: 1))
+    /// Panel.
+    static let card = adaptive(dark: NSColor(red: 0.137, green: 0.145, blue: 0.161, alpha: 0.96),
+                               light: NSColor(red: 0.992, green: 0.994, blue: 0.997, alpha: 0.97))
     /// A raised tile sitting on a card: a step lighter.
-    static let tile = adaptive(dark: NSColor(red: 0.215, green: 0.207, blue: 0.196, alpha: 1),
+    static let tile = adaptive(dark: NSColor(red: 0.184, green: 0.192, blue: 0.208, alpha: 1),
                                light: NSColor(white: 1, alpha: 1))
     /// A step up from `card`, for fields and chips that sit on a card.
-    static let raised = adaptive(dark: NSColor(red: 1, green: 0.97, blue: 0.92, alpha: 0.07),
-                                 light: NSColor(red: 0.082, green: 0.086, blue: 0.102, alpha: 0.05))
+    static let raised = adaptive(dark: NSColor(white: 1, alpha: 0.07),
+                                 light: NSColor(red: 0.067, green: 0.075, blue: 0.090, alpha: 0.05))
     static let line = adaptive(dark: NSColor(white: 1, alpha: 0.07),
-                               light: NSColor(red: 0.082, green: 0.086, blue: 0.102, alpha: 0.08))
+                               light: NSColor(red: 0.067, green: 0.075, blue: 0.090, alpha: 0.08))
+    /// Switches, pickers and selections: grey instead of the system's blue.
+    static let control = adaptive(dark: NSColor(white: 0.6, alpha: 1),
+                                  light: NSColor(red: 0.18, green: 0.196, blue: 0.22, alpha: 1))
+}
+
+// MARK: - Type
+
+/// The app's typeface: Open Sans when it's bundled in Resources/Fonts,
+/// otherwise the system font.
+enum AppFont {
+    static let family = "Open Sans"
+
+    static let available: Bool = {
+        let folder = Bundle.main.resourceURL?.appendingPathComponent("Fonts")
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder ?? URL(fileURLWithPath: "/nonexistent"),
+                                                                  includingPropertiesForKeys: nil)) ?? []
+        for url in files where ["ttf", "otf"].contains(url.pathExtension.lowercased()) {
+            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        }
+        return NSFontManager.shared.availableFontFamilies.contains(family)
+    }()
+}
+
+extension Font {
+    static func app(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+        AppFont.available ? .custom(AppFont.family, size: size).weight(weight) : .system(size: size, weight: weight)
+    }
 }
 
 // MARK: - Building blocks
@@ -372,7 +409,6 @@ struct PageHeader<Trailing: View>: View {
     let title: String
     let subtitle: String?
     let trailing: Trailing
-    @ObservedObject private var model = WindowModel.shared
 
     init(_ title: String, subtitle: String? = nil, @ViewBuilder trailing: () -> Trailing) {
         self.title = title
@@ -381,20 +417,29 @@ struct PageHeader<Trailing: View>: View {
     }
 
     var body: some View {
-        HStack(alignment: .lastTextBaseline) {
-            if !model.collapsed {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title).font(.system(size: 32, weight: .semibold))
-                    if let subtitle {
-                        Text(subtitle).font(.system(size: 14)).foregroundStyle(.secondary)
-                    }
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.app(28, .semibold))
+                if let subtitle {
+                    Text(subtitle).font(.app(14)).foregroundStyle(.secondary)
                 }
             }
             Spacer()
             trailing
         }
-        .padding(.top, model.collapsed ? 64 : 62)
-        .padding(.bottom, model.collapsed ? 10 : 26)
+        .padding(.bottom, 24)
+    }
+}
+
+/// Small uppercase heading over a list, e.g. TODAY.
+struct SectionLabel: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text.uppercased())
+            .font(.app(12, .semibold))
+            .tracking(1)
+            .foregroundStyle(.secondary)
     }
 }
 
@@ -427,7 +472,7 @@ struct CardLabel: View {
     var body: some View {
         HStack(spacing: 6) {
             Text(text)
-                .font(.system(size: 13, weight: .medium))
+                .font(.app(13, .medium))
                 .foregroundStyle(.secondary)
             if let info { InfoTip(info) }
         }
@@ -446,7 +491,7 @@ struct CardRow<Trailing: View>: View {
             Spacer()
             trailing
         }
-        .font(.system(size: 14))
+        .font(.app(14))
         .frame(minHeight: 42)
     }
 }
@@ -482,7 +527,10 @@ struct InfoTip: View {
             }
             .popover(isPresented: $shown, arrowEdge: .bottom) {
                 Text(text)
-                    .font(.callout)
+                    .font(.app(13))
+                    // Its own colour: never the colour of what it's attached to
+                    // (a selected card's dark text stayed dark on the popover).
+                    .foregroundStyle(Color(nsColor: .labelColor))
                     .frame(width: 240, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(12)
@@ -511,7 +559,7 @@ struct Keycap: View {
     var size: CGFloat = 13
     var body: some View {
         Text(label)
-            .font(.system(size: size, weight: .semibold, design: .rounded))
+            .font(.app(size, .semibold))
             .padding(.horizontal, size * 0.65)
             .padding(.vertical, size * 0.25)
             .lifted(size * 0.35, fill: .tile, depth: 0.25)
@@ -552,5 +600,47 @@ struct FlowLayout: Layout {
             x += size.width + spacing
             rowHeight = max(rowHeight, size.height)
         }
+    }
+}
+
+// MARK: - Scrollbars
+
+/// Thin overlay scrollbars that show only while scrolling, whatever the
+/// system's "Show scroll bars" setting. Put `.subtleScrollbars()` on a ScrollView.
+private struct ScrollerStyler: NSViewRepresentable {
+    final class Probe: NSView {
+        private var observer: NSObjectProtocol?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            apply()
+            // macOS resets the style when the system preference or mouse changes.
+            observer = NotificationCenter.default.addObserver(
+                forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil, queue: .main
+            ) { [weak self] _ in self?.apply() }
+        }
+
+        func apply() {
+            DispatchQueue.main.async { [weak self] in
+                guard let scroll = self?.enclosingScrollView else { return }
+                scroll.scrollerStyle = .overlay
+                scroll.autohidesScrollers = true
+                scroll.hasHorizontalScroller = false
+                scroll.scrollerKnobStyle = .default
+                scroll.drawsBackground = false
+            }
+        }
+
+        deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
+    }
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) { view.apply() }
+}
+
+extension View {
+    /// Content inside a ScrollView: makes that ScrollView's scrollbars thin and auto-hiding.
+    func subtleScrollbars() -> some View {
+        background(ScrollerStyler().frame(width: 0, height: 0))
     }
 }

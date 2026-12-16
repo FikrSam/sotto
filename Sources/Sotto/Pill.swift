@@ -69,23 +69,23 @@ struct PillView: View {
             Waveform(level: app.level, thinking: false)
             if !app.liveText.isEmpty { // only with "Show words while speaking" on
                 Text(app.liveText)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Color.cream.opacity(0.85))
+                    .font(.app(13, .medium))
+                    .foregroundStyle(Color.paper.opacity(0.85))
                     .lineLimit(1)
                     .truncationMode(.head)
                     .frame(maxWidth: 180, alignment: .trailing)
             }
             if locked {
                 Image(systemName: "lock.fill") // SF Symbol, solid
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Color.cream.opacity(0.6))
+                    .font(.app(11, .semibold))
+                    .foregroundStyle(Color.paper.opacity(0.6))
             }
         case .transcribing:
             Waveform(level: 0, thinking: true)
         case .message(let text):
             Text(text)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Color.cream)
+                .font(.app(13, .medium))
+                .foregroundStyle(Color.paper)
                 .lineLimit(1)
         case .idle:
             EmptyView()
@@ -121,7 +121,7 @@ private struct Waveform: View {
     let thinking: Bool
 
     /// Slightly embossed, to sit on the raised surface.
-    private let ink = LinearGradient(colors: [Color.cream, Color.cream.opacity(0.78)],
+    private let ink = LinearGradient(colors: [Color.paper, Color.paper.opacity(0.78)],
                                      startPoint: .top, endPoint: .bottom)
 
     var body: some View {

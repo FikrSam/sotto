@@ -1,9 +1,7 @@
-import AppKit
 import SwiftUI
 
-/// A Mynaui solid icon, tinted by the current foreground style like an SF
-/// Symbol. Files live in Resources/Icons/solid under Sotto's own names; add
-/// or swap icons in scripts/import-icons.sh.
+/// An app icon by Sotto's own name, drawn with SF Symbols (outline, built into
+/// macOS, no bundled files). Tinted by the foreground style.
 struct Icon: View {
     let name: String
     var size: CGFloat = 18
@@ -14,34 +12,45 @@ struct Icon: View {
     }
 
     var body: some View {
-        Group {
-            if let image = IconCache.image(name) {
-                Image(nsImage: image)
-                    .resizable()
-                    .renderingMode(.template)
-                    .interpolation(.high)
-            } else {
-                Color.clear
-            }
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
+        Image(systemName: Self.symbols[name] ?? "questionmark")
+            .font(.system(size: size * 0.82, weight: .regular))
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
     }
-}
 
-private enum IconCache {
-    private static var cache: [String: NSImage] = [:]
-
-    static func image(_ name: String) -> NSImage? {
-        if let hit = cache[name] { return hit }
-        guard let url = Bundle.main.url(forResource: name, withExtension: "svg",
-                                        subdirectory: "Icons/solid"),
-              let image = NSImage(contentsOf: url) else {
-            assertionFailure("Missing icon \(name)")
-            return nil
-        }
-        image.isTemplate = true
-        cache[name] = image
-        return image
-    }
+    /// Sotto's icon names → SF Symbols. Outline style throughout.
+    static let symbols: [String: String] = [
+        // Navigation
+        "insights": "chart.bar",
+        "book": "book.closed",
+        "snippet": "scissors",
+        "pen": "textformat",
+        "microphone": "mic",
+        "settings": "gearshape",
+        "help": "questionmark.circle",
+        "checklist": "checklist",
+        "history": "clock",
+        // Settings sections
+        "laptop": "laptopcomputer",
+        "privacy": "hand.raised",
+        "info": "info.circle",
+        // Writing styles
+        "sparkles": "sparkles",
+        "chat": "bubble.left",
+        "mail": "envelope",
+        "code": "chevron.left.forwardslash.chevron.right",
+        "notes": "doc.text",
+        // Providers
+        "bolt": "bolt",
+        "cloud": "cloud",
+        "waveform": "waveform", "hare": "hare", "globe": "globe",
+        // Actions
+        "copy": "doc.on.doc",
+        "check": "checkmark.circle",
+        "search": "magnifyingglass",
+        "close": "xmark",
+        "trash": "trash",
+        "undo": "arrow.uturn.backward",
+        "external": "arrow.up.right.square",
+    ]
 }

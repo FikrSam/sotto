@@ -9,7 +9,58 @@ import AVFoundation
 ///   -transcribeTest in.wav -transcribeOut out.txt   on-device transcription + Polish
 ///   -commandTest in.wav -commandOut out.txt         wake word + command
 ///   -recorderTest out.txt [-liveClip in.wav]        pre-roll and live words
+///   -modelTest parakeet|whisper -modelIn in.wav -modelOut out.txt [-modelDownload YES]
+///                                                   downloadable model, timed against Apple
 enum DevHooks {
+    /// Downloads (only with -modelDownload YES), then transcribes the clip three
+    /// times: cold (includes loading), then warm. Apple's engine for comparison.
+    @MainActor
+    private static func modelTest(_ model: LocalModel, input: URL, output: String) async {
+        let models = LocalModels.shared
+        let clock = ContinuousClock()
+        var report = "model: \(model.rawValue)\nstate: \(models.state(model))\n"
+        func write() { try? report.write(toFile: output, atomically: true, encoding: .utf8) }
+        if models.state(model) == .missing, UserDefaults.standard.bool(forKey: "modelDownload") {
+            let t0 = clock.now
+            models.download(model)
+            var last = -1
+            while true {
+                try? await Task.sleep(for: .milliseconds(500))
+                switch models.state(model) {
+                case .downloading(let f):
+                    let pct = Int(f * 100)
+                    if pct / 10 != last / 10 { last = pct; report += "  \(pct)% at \(clock.now - t0)\n"; write() }
+                    continue
+                case .preparing: continue
+                default: break
+                }
+                break
+            }
+            report += "download + setup: \(clock.now - t0), now \(models.state(model))\n"
+            if let e = models.errors[model] { report += "error: \(e)\n" }
+            write()
+        }
+        guard models.isInstalled(model) else { report += "not installed\n"; write(); NSApp.terminate(nil); return }
+        for run in 1...3 {
+            let t = clock.now
+            do {
+                let text = try await models.transcribe(model, audio: input, language: "en", vocabulary: ["Sotto"])
+                report += "run \(run): \(clock.now - t)\(run == 1 ? " (includes loading)" : "")\n"
+                if run == 1 { report += "text: \(text)\n" }
+            } catch {
+                report += "run \(run) error: \(error)\n"
+            }
+            write()
+        }
+        if await OnDevice.modelState(language: "en") == .installed {
+            let t = clock.now
+            let text = (try? await OnDevice.transcribe(input, language: "en", vocabulary: ["Sotto"])) ?? "(failed)"
+            report += "apple: \(clock.now - t)\napple text: \(text)\n"
+        }
+        write()
+        NSApp.terminate(nil)
+    }
+
     /// Returns true when a test hook takes over the launch.
     @MainActor
     static func run() -> Bool {
@@ -18,6 +69,12 @@ enum DevHooks {
         case "light": NSApp.appearance = NSAppearance(named: .aqua)
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
         default: break
+        }
+        if let name = UserDefaults.standard.string(forKey: "modelTest"), let model = LocalModel(rawValue: name),
+           let input = UserDefaults.standard.string(forKey: "modelIn"),
+           let output = UserDefaults.standard.string(forKey: "modelOut") {
+            Task { await modelTest(model, input: URL(fileURLWithPath: input), output: output) }
+            return true
         }
         // `--args -transcribeTest in.wav -transcribeOut out.txt`: checks the
         // on-device engine on a file, writes the result, quits. Never downloads.
@@ -28,14 +85,17 @@ enum DevHooks {
                 report += "polish available: \(OnDevicePolish.isAvailable)\n"
                 if await OnDevice.modelState(language: "en") == .installed {
                     do {
+                        let clock = ContinuousClock()
+                        let t0 = clock.now
                         let text = try await OnDevice.transcribe(URL(fileURLWithPath: input), language: "en",
                                                                  vocabulary: ["Sotto"])
-                        report += "text: \(text)\n"
+                        let t1 = clock.now
+                        report += "text: \(text)\ntranscribe: \(t1 - t0)\n"
                         if OnDevicePolish.isAvailable {
                             let polished = try await OnDevicePolish.respond(
                                 system: Polisher.systemPrompt(style: .clean, vocabulary: ["Sotto"]),
                                 user: Polisher.userPrompt(text))
-                            report += "polished: \(polished)\n"
+                            report += "polished: \(polished)\npolish: \(clock.now - t1)\n"
                         }
                     } catch {
                         report += "error: \(error.localizedDescription)\n"

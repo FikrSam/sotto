@@ -7,7 +7,7 @@ Free by default: speech and clean-up run on your Mac with Apple's on-device mode
 
 ## What it does
 
-- **Dictation anywhere.** Hold your talk key (fn or a right-hand modifier), talk, release.
+- **Dictation anywhere.** Hold your talk key (fn, any modifier, or a combination like ⌥ Space), talk, release.
   Double-tap for hands-free, `esc` cancels. Nothing at the start gets cut off: the mic keeps
   half a second of pre-roll while it's warm.
 - **Polish.** Removes filler words, keeps self-corrections ("at two, actually three" → "at three"),
@@ -22,7 +22,9 @@ Free by default: speech and clean-up run on your Mac with Apple's on-device mode
 
 | | Engine | Notes |
 |---|---|---|
-| Free | **On this Mac** (default) | Apple's on-device model, macOS 26+. Private, offline, no account. One-time model download. |
+| Free | **Apple** (default) | Apple's on-device model, macOS 26+. Private, offline, no account. One-time model download. |
+| Free | Parakeet | NVIDIA Parakeet TDT v3 on your Mac, via FluidAudio. Fastest; English + 24 European languages. ~490 MB download, Apple silicon. |
+| Free | Whisper | OpenAI Whisper on your Mac, via WhisperKit. ~100 languages. Small (217 MB) or Large v3 Turbo (627 MB). |
 | Free | Groq | Whisper Large v3 Turbo. Free tier with daily limits. |
 | Free | Gemini | Google AI Studio free tier. |
 | Paid | OpenAI | `gpt-4o-mini-transcribe`. |
@@ -82,7 +84,9 @@ Debug builds (`scripts/build.sh debug`) add preview and test launch flags; see
 |---|---|
 | `AppState.swift` | The flow: key → record → transcribe → polish/command → paste; history and settings |
 | `AudioRecorder.swift` | Live 16 kHz recording with pre-roll and a warm mic |
-| `HotkeyMonitor.swift` | Watches the talk key system-wide |
+| `HotkeyMonitor.swift`, `Shortcut.swift` | The talk key: any key or combination, watched system-wide |
+| `LocalModels.swift` | Downloads and runs Parakeet and Whisper |
+| `Controls.swift` | Switches, segmented control, menus, the shortcut recorder |
 | `Engines.swift` | Providers, Polish, HTTP |
 | `OnDevice.swift` | Apple speech (file and live) and Apple Intelligence |
 | `Commands.swift` | "Sotto, …" voice commands |
@@ -92,12 +96,17 @@ Debug builds (`scripts/build.sh debug`) add preview and test launch flags; see
 | `MainWindow.swift`, `Pages.swift`, `SpeechPage.swift` | The window |
 | `Depth.swift`, `Icon.swift`, `SottoMark.swift` | Raised/sunken surfaces, icons, the logo |
 | `Resources/Sotto.icon` | The app icon, layered for light, dark, clear and tinted modes (open in Icon Composer) |
-| `scripts/` | Build, DMG, icon import |
+| `scripts/` | Build and DMG |
 
-Icons: [Mynaui](https://mynaui.com/icons) (MIT), imported under Sotto's own names by
-`scripts/import-icons.sh`. Data lives in `~/Library/Application Support/Sotto`.
+Icons are SF Symbols, mapped from Sotto's own names in `Icon.swift`.
+Data lives in `~/Library/Application Support/Sotto`.
 
 ## License
 
-Sotto is open source under the [MIT License](LICENSE). Icons are
-[Mynaui](https://mynaui.com/icons), also MIT (`Resources/Icons/LICENSE`).
+Sotto is open source under the [MIT License](LICENSE).
+
+Speech models are downloaded inside the app, not bundled:
+[Parakeet TDT v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA (CC-BY-4.0), run with
+[FluidAudio](https://github.com/FluidInference/FluidAudio) (Apache 2.0);
+[Whisper](https://github.com/openai/whisper) by OpenAI (MIT), run with
+[WhisperKit](https://github.com/argmaxinc/WhisperKit) by Argmax (MIT).
