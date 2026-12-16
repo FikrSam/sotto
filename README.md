@@ -92,12 +92,11 @@ Debug builds (`scripts/build.sh debug`) add preview and test launch flags; see
 | `MainWindow.swift`, `Pages.swift`, `SpeechPage.swift` | The window |
 | `Depth.swift`, `Icon.swift`, `SottoMark.swift` | Raised/sunken surfaces, icons, the logo |
 | `Resources/Sotto.icon` | The app icon, layered for light, dark, clear and tinted modes (open in Icon Composer) |
-| `scripts/` | Build, DMG, icon import |
+| `scripts/` | Build and DMG |
 
-Icons: [Mynaui](https://mynaui.com/icons) (MIT), imported under Sotto's own names by
-`scripts/import-icons.sh`. Data lives in `~/Library/Application Support/Sotto`.
+Icons are SF Symbols, mapped from Sotto's own names in `Icon.swift`.
+Data lives in `~/Library/Application Support/Sotto`.
 
 ## License
 
-Sotto is open source under the [MIT License](LICENSE). Icons are
-[Mynaui](https://mynaui.com/icons), also MIT (`Resources/Icons/LICENSE`).
+Sotto is open source under the [MIT License](LICENSE).

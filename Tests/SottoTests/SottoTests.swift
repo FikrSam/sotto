@@ -76,3 +76,36 @@ final class ProviderTests: XCTestCase {
         XCTAssertEqual(Provider.groq.keychainAccount, "groq-api-key", "existing Groq keys keep working")
     }
 }
+
+final class TextRulesTests: XCTestCase {
+    func testCorrectionsReplaceWholeWordsAnyCase() {
+        let entries = [WordEntry(word: "Kubernetes", heardAs: "cooper netties"), WordEntry(word: "Sotto")]
+        XCTAssertEqual(TextRules.applyCorrections("Deploy it on Cooper Netties today.", entries),
+                       "Deploy it on Kubernetes today.")
+        XCTAssertEqual(TextRules.applyCorrections("cooper nettiesque", entries), "cooper nettiesque",
+                       "only whole words")
+    }
+
+    func testSnippetAloneBecomesTheText() {
+        let s = [Snippet(trigger: "my address", text: "12 Example Street\nSpringfield")]
+        XCTAssertEqual(TextRules.applySnippets("My address.", s), "12 Example Street\nSpringfield")
+    }
+
+    func testSnippetInsideASentenceIsSwappedInPlace() {
+        let s = [Snippet(trigger: "my calendar link", text: "cal.com/me")]
+        XCTAssertEqual(TextRules.applySnippets("Book a time at my calendar link, thanks.", s),
+                       "Book a time at cal.com/me, thanks.")
+        XCTAssertEqual(TextRules.applySnippets("Nothing to expand here.", s), "Nothing to expand here.")
+    }
+
+    func testSnippetTextIsInsertedLiterally() {
+        let s = [Snippet(trigger: "price", text: "$5 \\1")]
+        XCTAssertEqual(TextRules.applySnippets("The price is fine", s), "The $5 \\1 is fine")
+    }
+
+    func testMediumCleanupAsksForTighterText() {
+        XCTAssertNil(Cleanup.light.instruction)
+        let prompt = Polisher.systemPrompt(style: .clean, cleanup: .medium, vocabulary: [])
+        XCTAssertTrue(prompt.contains("tighten the wording"))
+    }
+}

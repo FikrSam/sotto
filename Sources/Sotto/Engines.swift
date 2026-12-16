@@ -127,8 +127,9 @@ enum Engine {
 /// Apple's on-device model when Apple Intelligence is on. Free either way.
 enum Polish {
     static func run(_ raw: String, provider: Provider, groqKey: String,
-                    style: WritingStyle, vocabulary: [String]) async -> String? {
-        let system = Polisher.systemPrompt(style: style, vocabulary: vocabulary)
+                    style: WritingStyle, cleanup: Cleanup = .light, vocabulary: [String],
+                    app: String? = nil) async -> String? {
+        let system = Polisher.systemPrompt(style: style, cleanup: cleanup, vocabulary: vocabulary, app: app)
         let user = Polisher.userPrompt(raw)
         var reply: String?
         if provider == .groq, !groqKey.isEmpty {
@@ -144,7 +145,8 @@ enum Polish {
 
 /// Turns raw speech-to-text into the text the speaker meant to write.
 enum Polisher {
-    static func systemPrompt(style: WritingStyle, vocabulary: [String]) -> String {
+    static func systemPrompt(style: WritingStyle, cleanup: Cleanup = .light, vocabulary: [String],
+                             app: String? = nil) -> String {
         var prompt = """
         You clean up dictated text. The user message contains a raw speech-to-text transcript between <dictation> tags. Return the text the speaker meant to write.
 
@@ -159,6 +161,8 @@ enum Polisher {
 
         Style: \(style.instruction)
         """
+        if let extra = cleanup.instruction { prompt += "\n" + extra }
+        if let app, !app.isEmpty { prompt += "\nThe speaker is writing in \(app); format for it." }
         if !vocabulary.isEmpty {
             prompt += "\nSpell these exactly as written: \(vocabulary.joined(separator: ", "))."
         }

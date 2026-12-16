@@ -4,10 +4,13 @@ import SwiftUI
 struct SpeechPage: View {
     @EnvironmentObject var app: AppState
     @AppStorage(Prefs.fallback) private var fallback = true
+    var showsHeader = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            PageHeader("Speech", subtitle: "Choose what turns your voice into text.")
+            if showsHeader {
+                PageHeader("Speech", subtitle: "Choose what turns your voice into text.")
+            }
 
             group("Free", Provider.free)
             group("Paid", Provider.paid)
@@ -36,7 +39,7 @@ struct SpeechPage: View {
                         CardRow(title: "Polish on this Mac",
                                 info: "Polish (filler words, punctuation, your style) runs on Apple Intelligence's on-device model. Turn Apple Intelligence on in System Settings to use it.") {
                             Text(OnDevicePolish.isAvailable ? "On" : "Needs Apple Intelligence")
-                                .font(.system(size: 13))
+                                .font(.app(13))
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -89,9 +92,9 @@ private struct ProviderTile: View {
                 }
                 Spacer(minLength: 16)
                 Text(provider.name)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.app(15, .semibold))
                 Text(status)
-                    .font(.system(size: 12))
+                    .font(.app(12))
                     .opacity(0.65)
                     .padding(.top, 2)
             }
@@ -114,9 +117,9 @@ private struct ModelRow: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 InfoLabel("Speech model", info: "Apple's on-device speech model for your language. Downloaded once from Apple and shared with the system. Pick the language on the Style page.")
-                    .font(.system(size: 14))
+                    .font(.app(14))
                 Text(detail)
-                    .font(.system(size: 12))
+                    .font(.app(12))
                     .foregroundStyle(.secondary)
             }
             Spacer()
@@ -167,7 +170,7 @@ private struct KeyCard: View {
                                 Text("Get a key")
                                 Icon("external", size: 14)
                             }
-                            .font(.system(size: 12.5, weight: .medium))
+                            .font(.app(12.5, .medium))
                             .foregroundStyle(Color.secondary)
                         }
                         .tint(.secondary)
@@ -177,7 +180,7 @@ private struct KeyCard: View {
                     SecureField(app.hasKey(provider) ? "Saved. Paste a new key to replace it." : provider.keyPlaceholder,
                                 text: $key)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 14))
+                        .font(.app(14))
                         .padding(.horizontal, 14)
                         .frame(height: 38)
                         .sunken()
@@ -191,7 +194,7 @@ private struct KeyCard: View {
                     }
                 }
                 if let status {
-                    Text(status).font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text(status).font(.app(12)).foregroundStyle(.secondary)
                 }
             }
         }
@@ -222,7 +225,7 @@ struct EngineStepAction: View {
     var body: some View {
         HStack(spacing: 10) {
             Text(app.provider.name)
-                .font(.system(size: 13))
+                .font(.app(13))
                 .foregroundStyle(.secondary)
             if app.provider == .onDevice && app.onDeviceState == .missing {
                 Button("Download") { app.downloadOnDeviceModel() }.buttonStyle(BrandButtonStyle())
@@ -230,7 +233,8 @@ struct EngineStepAction: View {
                 ProgressView().controlSize(.small)
             } else {
                 Button(app.provider.needsKey ? "Add key" : "Choose") {
-                    WindowModel.shared.page = .speech
+                    WindowModel.shared.settingsSection = .speech
+                    WindowModel.shared.showSettings = true
                 }
                 .buttonStyle(BrandButtonStyle())
             }
@@ -242,7 +246,7 @@ struct EngineStepAction: View {
 struct QuietButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13, weight: .semibold))
+            .font(.app(13, .semibold))
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
             .lifted(Radius.inner, fill: .tile, depth: configuration.isPressed ? 0.1 : 0.3)

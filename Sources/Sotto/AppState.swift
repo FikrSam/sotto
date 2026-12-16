@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import OSLog
 import ServiceManagement
+import UniformTypeIdentifiers
 
 /// Diagnostics: `log stream --predicate 'subsystem == "app.sotto.mac"'`.
 /// Logs lengths, levels and errors only, never what was said.
@@ -12,6 +13,8 @@ struct HistoryItem: Codable, Identifiable, Equatable {
     let date: Date
     let text: String
     var seconds: Double? = nil
+    /// What the speech model heard, before clean-up ("Undo AI edit").
+    var raw: String? = nil
 
     var words: Int { text.split(whereSeparator: \.isWhitespace).count }
 }
@@ -35,7 +38,10 @@ final class AppState: ObservableObject {
     @Published private(set) var liveText = ""
     @Published var history: [HistoryItem] = [] { didSet { stats = Stats(history: history) } }
     @Published private(set) var stats = Stats()
-    @Published var vocabulary: [String] = [] { didSet { save(vocabulary, to: "vocabulary.json") } }
+    @Published var dictionary: [WordEntry] = [] { didSet { save(dictionary, to: "dictionary.json") } }
+    @Published var snippets: [Snippet] = [] { didSet { save(snippets, to: "snippets.json") } }
+    /// Words the speech model should know.
+    var vocabulary: [String] { dictionary.map(\.word) }
     @Published private(set) var provider: Provider = .onDevice
     @Published private(set) var keys: [Provider: String] = [:]
     @Published private(set) var onDeviceState: OnDevice.ModelState = .unsupported
@@ -94,7 +100,11 @@ final class AppState: ObservableObject {
         demo = UserDefaults.standard.bool(forKey: "demo")
         #endif
         history = demo ? Self.demoHistory() : (load("history.json") ?? [])
-        vocabulary = load("vocabulary.json") ?? []
+        // Words used to be a plain list (vocabulary.json).
+        dictionary = load("dictionary.json")
+            ?? (load("vocabulary.json") as [String]?)?.map { WordEntry(word: $0) }
+            ?? []
+        snippets = load("snippets.json") ?? []
         provider = Provider(rawValue: Prefs.string(Prefs.provider)) ?? .onDevice
         for p in Provider.allCases where p.needsKey {
             keys[p] = Keychain.read(p.keychainAccount) ?? ""
@@ -280,6 +290,7 @@ final class AppState: ObservableObject {
         messageTask?.cancel()
         targetApp = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         beginLive() // before the recorder, so it sees the pre-roll too
+        prewarmCleanup()
         do { try recorder.start() } catch {
             endLive()
             return flash("Microphone unavailable")
@@ -291,6 +302,18 @@ final class AppState: ObservableObject {
         meter = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
+    }
+
+    // MARK: Speed
+
+    private var targetAppName: String? { targetApp.map(AppStyles.name) }
+
+    /// Clean-up is the slow part, so warm its model up while you talk.
+    private func prewarmCleanup() {
+        let cleanup = Prefs.currentCleanup
+        guard cleanup != .none, !(provider == .groq && !(keys[.groq] ?? "").isEmpty) else { return }
+        OnDevicePolish.prepare(system: Polisher.systemPrompt(style: AppStyles.style(for: targetApp), cleanup: cleanup,
+                                                            vocabulary: vocabulary, app: targetAppName))
     }
 
     // MARK: Live words (optional)
@@ -390,18 +413,21 @@ final class AppState: ObservableObject {
                                                    provider: provider, groqKey: keys[.groq] ?? "")
                 phase = .idle
                 Paster.paste(result)
-                remember(result, seconds: take.duration)
+                remember(result, raw: raw, seconds: take.duration)
                 return
             }
             var text = raw
-            if Prefs.bool(Prefs.polish), raw.split(separator: " ").count > 2,
+            let cleanup = Prefs.currentCleanup
+            if cleanup != .none, raw.split(separator: " ").count > 2,
                let cleaned = await Polish.run(raw, provider: provider, groqKey: keys[.groq] ?? "",
-                                              style: AppStyles.style(for: targetApp), vocabulary: self.vocabulary) {
+                                              style: AppStyles.style(for: targetApp), cleanup: cleanup,
+                                              vocabulary: self.vocabulary, app: targetAppName) {
                 text = cleaned
             }
+            text = TextRules.applySnippets(TextRules.applyCorrections(text, dictionary), snippets)
             phase = .idle
             Paster.paste(text)
-            remember(text, seconds: take.duration)
+            remember(text, raw: raw, seconds: take.duration)
         } catch {
             log.error("transcription failed: \(error.localizedDescription)")
             flash(error.localizedDescription)
@@ -432,8 +458,8 @@ final class AppState: ObservableObject {
 
     // MARK: History & storage
 
-    private func remember(_ text: String, seconds: Double) {
-        history.insert(HistoryItem(date: Date(), text: text, seconds: seconds), at: 0)
+    private func remember(_ text: String, raw: String, seconds: Double) {
+        history.insert(HistoryItem(date: Date(), text: text, seconds: seconds, raw: raw == text ? nil : raw), at: 0)
         if history.count > 5000 { history.removeLast(history.count - 5000) }
         if !demo { save(history, to: "history.json") }
     }
@@ -441,6 +467,23 @@ final class AppState: ObservableObject {
     func clearHistory() {
         history = []
         if !demo { save(history, to: "history.json") }
+    }
+
+    func deleteHistory(_ item: HistoryItem) {
+        history.removeAll { $0.id == item.id }
+        if !demo { save(history, to: "history.json") }
+    }
+
+    /// Saves history as JSON wherever the user picks.
+    func exportHistory() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "Sotto history.json"
+        panel.allowedContentTypes = [.json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        try? encoder.encode(history).write(to: url, options: .atomic)
     }
 
     private static func demoHistory() -> [HistoryItem] {
@@ -457,7 +500,8 @@ final class AppState: ObservableObject {
                 let date = Date().addingTimeInterval(-Double(day) * 86_400 - Double(n) * 2_400 - 600)
                 let text = String(repeating: lines[(day + n) % lines.count] + " ", count: 1 + (day + n) % 3)
                     .trimmingCharacters(in: .whitespaces)
-                items.append(HistoryItem(date: date, text: text, seconds: Double(text.split(separator: " ").count) / 2.4))
+                let raw = n % 2 == 0 ? "um so " + text.lowercased().replacingOccurrences(of: ".", with: "") : nil
+                items.append(HistoryItem(date: date, text: text, seconds: Double(text.split(separator: " ").count) / 2.4, raw: raw))
             }
         }
         return items.sorted { $0.date > $1.date }

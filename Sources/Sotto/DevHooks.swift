@@ -28,14 +28,17 @@ enum DevHooks {
                 report += "polish available: \(OnDevicePolish.isAvailable)\n"
                 if await OnDevice.modelState(language: "en") == .installed {
                     do {
+                        let clock = ContinuousClock()
+                        let t0 = clock.now
                         let text = try await OnDevice.transcribe(URL(fileURLWithPath: input), language: "en",
                                                                  vocabulary: ["Sotto"])
-                        report += "text: \(text)\n"
+                        let t1 = clock.now
+                        report += "text: \(text)\ntranscribe: \(t1 - t0)\n"
                         if OnDevicePolish.isAvailable {
                             let polished = try await OnDevicePolish.respond(
                                 system: Polisher.systemPrompt(style: .clean, vocabulary: ["Sotto"]),
                                 user: Polisher.userPrompt(text))
-                            report += "polished: \(polished)\n"
+                            report += "polished: \(polished)\npolish: \(clock.now - t1)\n"
                         }
                     } catch {
                         report += "error: \(error.localizedDescription)\n"

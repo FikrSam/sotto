@@ -40,6 +40,7 @@ struct SottoMarkShape: Shape {
 }
 
 extension Color {
-    static let ink = Color(red: 0x15 / 255, green: 0x16 / 255, blue: 0x1A / 255)
-    static let cream = Color(red: 0xF4 / 255, green: 0xEF / 255, blue: 0xE6 / 255)
+    /// The logo's two colours: cool ink and cool white.
+    static let ink = Color(red: 0x11 / 255, green: 0x13 / 255, blue: 0x17 / 255)
+    static let paper = Color(red: 0xF1 / 255, green: 0xF3 / 255, blue: 0xF6 / 255)
 }

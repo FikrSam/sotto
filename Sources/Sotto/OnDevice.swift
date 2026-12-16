@@ -99,13 +99,38 @@ enum OnDevicePolish {
         return false
     }
 
+    private static let lock = NSLock()
+    private static var warm: (system: String, session: AnyObject)?
+
+    /// Loads the model with these instructions while you're still talking,
+    /// so clean-up starts the moment you let go.
+    static func prepare(system: String) {
+        guard #available(macOS 26, *), isAvailable else { return }
+        let session = makeSession(system)
+        session.prewarm(promptPrefix: nil)
+        lock.lock(); warm = (system, session); lock.unlock()
+    }
+
     static func respond(system: String, user: String) async throws -> String {
         guard #available(macOS 26, *) else { throw EngineError("Needs macOS 26 or later") }
-        // Permissive guardrails: rewriting the user's own words is a transformation, not generation.
-        let model = SystemLanguageModel(useCase: .general, guardrails: .permissiveContentTransformations)
-        let session = LanguageModelSession(model: model, instructions: system)
+        let session = takeWarm(system) as? LanguageModelSession ?? makeSession(system)
         let response = try await session.respond(to: user, options: GenerationOptions(temperature: 0.2))
         return response.content
+    }
+
+    /// The prepared session, if it was prepared with these instructions.
+    private static func takeWarm(_ system: String) -> AnyObject? {
+        lock.lock(); defer { lock.unlock() }
+        let ready = warm?.system == system ? warm?.session : nil
+        warm = nil
+        return ready
+    }
+
+    @available(macOS 26, *)
+    private static func makeSession(_ system: String) -> LanguageModelSession {
+        // Permissive guardrails: rewriting the user's own words is a transformation, not generation.
+        let model = SystemLanguageModel(useCase: .general, guardrails: .permissiveContentTransformations)
+        return LanguageModelSession(model: model, instructions: system)
     }
 }
 

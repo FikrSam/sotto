@@ -118,7 +118,7 @@ struct PerAppCard: View {
                     .resizable()
                     .frame(width: 22, height: 22)
             }
-            Text(AppStyles.name(id)).font(.system(size: 14))
+            Text(AppStyles.name(id)).font(.app(14))
             Spacer()
             Picker("", selection: Binding(get: { rules[id] ?? .clean }, set: { set(id, $0) })) {
                 ForEach(WritingStyle.allCases) { Text($0.title).tag($0) }

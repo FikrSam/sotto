@@ -22,7 +22,7 @@ cp Resources/Info.plist "$APP/Contents/Info.plist"
 xcrun actool Resources/Sotto.icon --compile "$APP/Contents/Resources" --platform macosx \
   --minimum-deployment-target 14.0 --app-icon Sotto \
   --output-partial-info-plist "$(mktemp -d)/icon.plist" >/dev/null
-cp -R Resources/Icons "$APP/Contents/Resources/Icons"
+[ -d Resources/Fonts ] && cp -R Resources/Fonts "$APP/Contents/Resources/Fonts"
 
 # Sign with a stable identity when one exists, so macOS keeps the Microphone
 # and Accessibility grants between rebuilds. Falls back to ad-hoc signing.

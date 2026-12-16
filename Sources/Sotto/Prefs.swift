@@ -81,7 +81,8 @@ enum Prefs {
     static let talkKey = "talkKey"
     static let handsFree = "handsFree"
     static let sounds = "sounds"
-    static let polish = "polish"
+    static let polish = "polish" // before clean-up levels; read once to migrate
+    static let cleanup = "cleanup"
     static let style = "style"
     static let language = "language"
     static let fnReady = "fnReady"
@@ -111,6 +112,13 @@ enum Prefs {
 
     static var currentTalkKey: TalkKey {
         TalkKey(rawValue: UserDefaults.standard.string(forKey: talkKey) ?? "") ?? .fn
+    }
+
+    /// None, Light or Medium. Older installs that had Polish off start at None.
+    static var currentCleanup: Cleanup {
+        let d = UserDefaults.standard
+        if let raw = d.string(forKey: cleanup), let level = Cleanup(rawValue: raw) { return level }
+        return d.object(forKey: polish) as? Bool == false ? .none : .light
     }
 
     static var currentStyle: WritingStyle {
