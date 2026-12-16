@@ -2,7 +2,7 @@
 
 Hold a key, speak, let go. Clean text lands at your cursor, in any Mac app.
 
-A native macOS menu bar app, inspired by [voxa](https://github.com/FikrSam/voxa) (Windows).
+A free, open-source alternative to Wispr Flow, built as a native macOS menu bar app.
 Free by default: speech and clean-up run on your Mac with Apple's on-device models.
 
 ## What it does
