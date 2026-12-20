@@ -728,7 +728,7 @@ private struct EmptyList: View {
 }
 
 /// A small dialog: title, fields, Cancel and a confirm button.
-private struct DialogShell<Content: View>: View {
+struct DialogShell<Content: View>: View {
     let title: String
     let confirm: String
     let canConfirm: Bool
@@ -759,7 +759,7 @@ private struct DialogShell<Content: View>: View {
     }
 }
 
-private struct DialogField: View {
+struct DialogField: View {
     let prompt: String
     @Binding var text: String
     var body: some View {
@@ -798,6 +798,7 @@ private struct RemoveButton: View {
 
 struct SetupPage: View {
     @EnvironmentObject var app: AppState
+    @State private var pickingLanguages = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -805,23 +806,28 @@ struct SetupPage: View {
 
             Card(padding: 18) {
                 VStack(spacing: 0) {
-                    step(1, done: app.engineReady, title: "Speech engine",
+                    step(1, done: app.languagesConfirmed, title: "Languages you speak",
+                         info: "Sotto listens only for these, so your words never come out in a language you don't use. English is ticked; add any others.") {
+                        Button("Choose") { pickingLanguages = true }.buttonStyle(BrandButtonStyle())
+                    }
+                    RowDivider()
+                    step(2, done: app.engineReady, title: "Speech engine",
                          info: "Turns your voice into text. “On this Mac” is free and needs no account. You can switch any time on the Speech page.") {
                         EngineStepAction()
                     }
                     RowDivider()
-                    step(2, done: app.micGranted, title: "Microphone",
+                    step(3, done: app.micGranted, title: "Microphone",
                          info: "Sotto only listens while you hold the talk key.") {
                         Button("Allow") { app.requestMicrophone() }.buttonStyle(BrandButtonStyle())
                     }
                     RowDivider()
-                    step(3, done: app.accessibilityGranted, title: "Accessibility",
+                    step(4, done: app.accessibilityGranted, title: "Accessibility",
                          info: "Lets Sotto notice the talk key from any app and paste text where your cursor is.") {
                         Button("Allow") { Permissions.requestAccessibility() }.buttonStyle(BrandButtonStyle())
                     }
                     if app.shortcut.mods.contains(.fn) {
                         RowDivider()
-                        step(4, done: app.fnReady, title: "fn key",
+                        step(5, done: app.fnReady, title: "fn key",
                              info: "In Keyboard settings, set “Press 🌐 key to” to “Do Nothing”, so fn doesn't open emoji or dictation. Or pick another talk key in Settings.") {
                             HStack(spacing: 8) {
                                 Button("Open") { Permissions.openKeyboardSettings() }
@@ -844,6 +850,7 @@ struct SetupPage: View {
                 .padding(.leading, 6)
             }
         }
+        .sheet(isPresented: $pickingLanguages) { LanguagePicker().environmentObject(app) }
     }
 
     private func step<Action: View>(_ n: Int, done: Bool, title: String, info: String,

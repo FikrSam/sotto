@@ -11,6 +11,7 @@ import AVFoundation
 ///   -recorderTest out.txt [-liveClip in.wav]        pre-roll and live words
 ///   -modelTest parakeet|whisper -modelIn in.wav -modelOut out.txt [-modelDownload YES]
 ///                                                   downloadable model, timed against Apple
+///   -silenceTest folder -silenceOut out.txt         every clip through the speech and echo checks
 enum DevHooks {
     /// Downloads (only with -modelDownload YES), then transcribes the clip three
     /// times: cold (includes loading), then warm. Apple's engine for comparison.
@@ -44,7 +45,7 @@ enum DevHooks {
         for run in 1...3 {
             let t = clock.now
             do {
-                let text = try await models.transcribe(model, audio: input, language: "en", vocabulary: ["Sotto"])
+                let text = try await models.transcribe(model, audio: input, languages: ["en"], vocabulary: ["Sotto"])
                 report += "run \(run): \(clock.now - t)\(run == 1 ? " (includes loading)" : "")\n"
                 if run == 1 { report += "text: \(text)\n" }
             } catch {
@@ -61,6 +62,27 @@ enum DevHooks {
         NSApp.terminate(nil)
     }
 
+    /// Each clip the way a dictation goes: speech check, then the engine with
+    /// the "Sotto" hint and the echo check. `echo`: skipping the speech check.
+    @MainActor
+    private static func silenceTest(_ folder: URL, output: String) async {
+        var report = ""
+        let clips = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "wav" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        let clock = ContinuousClock()
+        for clip in clips {
+            let t = clock.now
+            let speech = await SpeechCheck.hasSpeech(clip)
+            report += "\(clip.deletingPathExtension().lastPathComponent): \(speech ? "speech" : "DROPPED") (\(clock.now - t))\n"
+            for p in [Provider.whisper, .parakeet] where LocalModels.shared.isInstalled(p.localModel!) {
+                let text = (try? await Engine.hear(p, key: "", audio: clip, languages: ["en", "am"], vocabulary: ["Sotto"])) ?? "(error)"
+                report += "  \(speech ? "pasted" : "echo  ") \(p.rawValue): [\(text)]\n"
+            }
+            try? report.write(toFile: output, atomically: true, encoding: .utf8)
+        }
+        NSApp.terminate(nil)
+    }
+
     /// Returns true when a test hook takes over the launch.
     @MainActor
     static func run() -> Bool {
@@ -74,6 +96,11 @@ enum DevHooks {
            let input = UserDefaults.standard.string(forKey: "modelIn"),
            let output = UserDefaults.standard.string(forKey: "modelOut") {
             Task { await modelTest(model, input: URL(fileURLWithPath: input), output: output) }
+            return true
+        }
+        if let folder = UserDefaults.standard.string(forKey: "silenceTest"),
+           let output = UserDefaults.standard.string(forKey: "silenceOut") {
+            Task { await silenceTest(URL(fileURLWithPath: folder), output: output) }
             return true
         }
         // `--args -transcribeTest in.wav -transcribeOut out.txt`: checks the

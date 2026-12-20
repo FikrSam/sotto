@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import Sotto
 
@@ -173,5 +174,88 @@ final class ShortcutTests: XCTestCase {
         XCTAssertEqual(Shortcut(mods: [.leftControl, .leftOption]).display, "⌃ ⌥")
         XCTAssertEqual(Shortcut(mods: [.leftOption], key: 49, keyName: "Space").display, "⌥ Space")
         XCTAssertTrue(Shortcut.fn.isFnOnly)
+    }
+}
+
+final class LanguagesTests: XCTestCase {
+    func testDefaultsAreEnglishPlusTheMacsLanguage() {
+        XCTAssertEqual(Languages.defaults(old: nil, macLanguage: "en"), ["en"])
+        XCTAssertEqual(Languages.defaults(old: nil, macLanguage: "fr"), ["en", "fr"])
+        XCTAssertEqual(Languages.defaults(old: nil, macLanguage: "xx"), ["en"], "a language Sotto doesn't offer")
+    }
+
+    func testOldSingleLanguageSettingCarriesOver() {
+        XCTAssertEqual(Languages.defaults(old: "am", macLanguage: "en"), ["am"])
+        XCTAssertEqual(Languages.defaults(old: "auto", macLanguage: "de"), ["en", "de"])
+    }
+
+    func testSummary() {
+        XCTAssertEqual(Languages.summary(["en"]), "English")
+        XCTAssertEqual(Languages.summary(["en", "am"]), "English and Amharic")
+        XCTAssertEqual(Languages.summary(["en", "am", "fr"]), "English, Amharic and French")
+    }
+
+    func testReportedLanguageMatchesByCodeOrName() {
+        XCTAssertEqual(Languages.code(for: "english", among: ["am", "en"]), "en")
+        XCTAssertEqual(Languages.code(for: "Amharic", among: ["am", "en"]), "am")
+        XCTAssertEqual(Languages.code(for: "en", among: ["en"]), "en")
+        XCTAssertNil(Languages.code(for: "welsh", among: ["en", "am"]))
+    }
+
+    func testParakeetKeepsToOneAlphabetOnlyWhenYourLanguagesShareIt() {
+        XCTAssertEqual(ModelRunner.parakeetHint(["en", "fr"])?.rawValue, "en")
+        XCTAssertNil(ModelRunner.parakeetHint(["en", "ru"]), "Latin and Cyrillic: no hint")
+        XCTAssertEqual(ModelRunner.parakeetHint(["am", "en"])?.rawValue, "en", "languages Parakeet doesn't know don't count")
+        XCTAssertNil(ModelRunner.parakeetHint(["am"]))
+    }
+}
+
+final class SpeechCheckTests: XCTestCase {
+    func testOnlyHintWords() {
+        XCTAssertTrue(SpeechCheck.isOnlyHints("Sotto", ["Sotto"]))
+        XCTAssertTrue(SpeechCheck.isOnlyHints("Sotto, sotto.", ["Sotto"]))
+        XCTAssertTrue(SpeechCheck.isOnlyHints("Addis Ababa, Sotto", ["Addis Ababa", "Sotto"]))
+        XCTAssertFalse(SpeechCheck.isOnlyHints("Sotto, make this formal", ["Sotto"]))
+        XCTAssertFalse(SpeechCheck.isOnlyHints("Ababa", ["Addis Ababa"]), "half a hint was said, not repeated")
+        XCTAssertFalse(SpeechCheck.isOnlyHints("", ["Sotto"]))
+        XCTAssertFalse(SpeechCheck.isOnlyHints("Yes", []))
+    }
+
+    func testInventedWords() {
+        for t in ["Thank you.", "Thank", "you", " . ", ""] { XCTAssertTrue(SpeechCheck.isInvented(t), t) }
+        for t in ["Soto.", "Thank you Sam", "Yes", "አመሰግናለሁ"] { XCTAssertFalse(SpeechCheck.isInvented(t), t) }
+    }
+
+    /// Silence and noise of any length aren't speech, however loud a click is.
+    func testNoiseIsNotSpeech() async throws {
+        var rng = SystemRandomNumberGenerator()
+        for seconds in [0.4, 1.7, 4.0] {
+            for click in [false, true] {
+                let count = Int(seconds * 16_000)
+                var samples = (0..<count).map { _ in Int16.random(in: -120...120, using: &rng) }
+                if click { for k in 0..<200 { samples[count / 2 + k] = Int16.random(in: -9000...9000, using: &rng) } }
+                let url = try wav(samples)
+                defer { try? FileManager.default.removeItem(at: url) }
+                XCTAssertNotNil(SpeechCheck.score(url), "\(seconds)s must be checkable")
+                let speech = await SpeechCheck.hasSpeech(url)
+                XCTAssertFalse(speech, "\(seconds)s, click: \(click)")
+            }
+        }
+    }
+
+    func testUncheckableRecordingIsKept() async {
+        let speech = await SpeechCheck.hasSpeech(URL(fileURLWithPath: "/nonexistent.wav"))
+        XCTAssertTrue(speech, "never lose a dictation because the check failed")
+    }
+
+    private func wav(_ samples: [Int16]) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("sotto-test-\(UUID().uuidString).wav")
+        let buffer = AVAudioPCMBuffer(pcmFormat: AudioRecorder.format, frameCapacity: AVAudioFrameCount(samples.count))!
+        for (i, s) in samples.enumerated() { buffer.int16ChannelData![0][i] = s }
+        buffer.frameLength = AVAudioFrameCount(samples.count)
+        let file = try AVAudioFile(forWriting: url, settings: AudioRecorder.format.settings,
+                                   commonFormat: .pcmFormatInt16, interleaved: true)
+        try file.write(from: buffer)
+        return url
     }
 }

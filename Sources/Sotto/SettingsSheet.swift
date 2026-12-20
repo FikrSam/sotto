@@ -131,7 +131,6 @@ private struct GeneralSettings: View {
     @EnvironmentObject var app: AppState
     @AppStorage(Prefs.handsFree) private var handsFree = true
     @AppStorage(Prefs.sounds) private var sounds = true
-    @AppStorage(Prefs.language) private var language = "auto"
     @AppStorage(Prefs.theme) private var theme = AppTheme.system.rawValue
 
     var body: some View {
@@ -148,16 +147,14 @@ private struct GeneralSettings: View {
                 Toggle("", isOn: $handsFree).labelsHidden().toggleStyle(MonoSwitch())
             }
             RowDivider()
-            SettingRow(title: "Language", detail: "Auto-detect works for most people.") {
-                MenuPicker(options: Prefs.languages.map { ($0.code, $0.name) }, selection: $language)
+            SettingRow(title: "Languages", detail: "Sotto listens only for the languages you speak.") {
+                LanguagesButton()
             }
             RowDivider()
             SettingRow(title: "Sounds", detail: "A soft tick when Sotto starts and stops listening.") {
                 Toggle("", isOn: $sounds).labelsHidden().toggleStyle(MonoSwitch())
             }
         }
-        // The on-device model is per language.
-        .onChange(of: language) { Task { await app.refreshOnDevice() } }
         .onChange(of: theme) { AppTheme.apply(AppTheme(rawValue: theme) ?? .system) }
     }
 }
