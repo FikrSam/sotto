@@ -200,18 +200,19 @@ enum Polisher {
         Style: \(style.instruction)
         """
         if let extra = cleanup.instruction { prompt += "\n" + extra }
-        if let app, !app.isEmpty { prompt += "\nThe speaker is writing in \(app); format for it." }
+        if let app, !app.isEmpty { prompt += "\nThe text is typed into \(app)." }
         if !vocabulary.isEmpty {
-            prompt += "\nSpell these exactly as written: \(vocabulary.joined(separator: ", "))."
+            prompt += "\nIf the transcript misspells one of these, correct it. Otherwise ignore them: \(vocabulary.joined(separator: ", "))."
         }
         return prompt
     }
 
     static func userPrompt(_ transcript: String) -> String {
-        "<dictation>\n\(transcript)\n</dictation>"
+        "<dictation>\n\(SpokenCorrections.resolve(transcript))\n</dictation>"
     }
 
-    /// Strips stray tags/quotes and rejects replies that look like an answer instead of a clean-up.
+    /// Strips stray tags, quotes and anything email-like the speaker never said, and
+    /// rejects replies that look like an answer instead of a clean-up.
     static func accept(_ reply: String, for transcript: String) -> String? {
         var text = reply
             .replacingOccurrences(of: "<dictation>", with: "")
@@ -220,7 +221,9 @@ enum Polisher {
         if text.count >= 2, text.hasPrefix("\""), text.hasSuffix("\""), !transcript.hasPrefix("\"") {
             text = String(text.dropFirst().dropLast())
         }
-        guard !text.isEmpty, text.count <= transcript.count * 2 + 120 else { return nil }
+        text = Invented.remove(from: text, said: transcript)
+        guard !text.isEmpty, text.count <= transcript.count * 2 + 120,
+              Invented.sharesWords(text, transcript) else { return nil }
         return text
     }
 }

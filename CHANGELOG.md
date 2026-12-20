@@ -2,6 +2,18 @@
 
 What's new in each version of Sotto.
 
+## 0.2.2
+
+**Clean-up writes what you said, and nothing else.**
+
+### Improved
+- **Corrections work much more often.** Say "be there in ten, actually fifteen" or "in Safari, no, Firefox" and Sotto keeps only what you meant. This works best when you swap like for like: a number, a day, a name, or a phrase that starts over ("a coffee, actually a tea").
+- In AI apps, a single sentence no longer turns into a one-item numbered list. Steps still do.
+
+### Fixed
+- Dictating in Mail no longer adds a "Subject:" line at the top of your message. Greetings, sign-offs and "[Your Name]" that you didn't say are removed too.
+- Words from your Dictionary no longer appear in text where you didn't say them.
+
 ## 0.2.1
 
 **Sotto stays quiet when you do.**
