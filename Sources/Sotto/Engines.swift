@@ -109,6 +109,17 @@ enum Provider: String, CaseIterable, Identifiable {
 
 /// One entry point for every provider.
 enum Engine {
+    /// `transcribe`, minus echoes. Whisper-style engines get your words as a
+    /// prompt and can repeat it over noise, so when only those words come back,
+    /// ask again without them. Empty if nothing was really said.
+    static func hear(_ provider: Provider, key: String, audio: URL,
+                     languages: [String], vocabulary: [String]) async throws -> String {
+        let text = try await transcribe(provider, key: key, audio: audio, languages: languages, vocabulary: vocabulary)
+        guard [.whisper, .groq, .openai].contains(provider), SpeechCheck.isOnlyHints(text, vocabulary) else { return text }
+        let plain = try await transcribe(provider, key: key, audio: audio, languages: languages, vocabulary: [])
+        return SpeechCheck.isInvented(plain) ? "" : text
+    }
+
     /// `languages`: the ones you speak, main first, never empty. Each engine
     /// keeps to them in its own way.
     static func transcribe(_ provider: Provider, key: String, audio: URL,

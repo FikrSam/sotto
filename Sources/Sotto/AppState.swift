@@ -424,12 +424,17 @@ final class AppState: ObservableObject {
         let commands = Prefs.bool(Prefs.commands)
         // Help recognition hear the wake word.
         let vocabulary = commands ? self.vocabulary + ["Sotto"] : self.vocabulary
+        // A key click or room noise is loud enough to get here; a voice it isn't.
+        guard await SpeechCheck.hasSpeech(take.url) else {
+            log.info("dropped: no speech")
+            return flash("Didn't catch that")
+        }
         do {
             var raw: String
             if engineReady {
                 do {
-                    raw = try await Engine.transcribe(provider, key: keys[provider] ?? "", audio: take.url,
-                                                      languages: languages, vocabulary: vocabulary)
+                    raw = try await Engine.hear(provider, key: keys[provider] ?? "", audio: take.url,
+                                                languages: languages, vocabulary: vocabulary)
                 } catch where canFallBack {
                     // Offline, rate-limited or a bad key: the Mac can still do it.
                     log.error("\(self.provider.rawValue) failed, falling back: \(error.localizedDescription)")
@@ -440,7 +445,7 @@ final class AppState: ObservableObject {
             }
             raw = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             log.info("\(self.provider.rawValue): \(raw.count) characters")
-            guard !raw.isEmpty, !(quiet && Self.isHallucination(raw)) else {
+            guard !raw.isEmpty, !(quiet && SpeechCheck.isInvented(raw)) else {
                 return flash("Didn't catch that")
             }
             if commands, let instruction = Command.instruction(in: raw) {
@@ -469,12 +474,6 @@ final class AppState: ObservableObject {
             log.error("transcription failed: \(error.localizedDescription)")
             flash(error.localizedDescription)
         }
-    }
-
-    /// Whisper's habit of inventing these on near-silence.
-    private static func isHallucination(_ text: String) -> Bool {
-        let t = text.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
-        return ["thank you", "thanks for watching", "you", "bye", "thank you for watching"].contains(t)
     }
 
     private func flash(_ message: String) {
