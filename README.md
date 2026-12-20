@@ -16,6 +16,8 @@ Free by default: speech and clean-up run on your Mac with Apple's on-device mode
 - **Voice commands.** "Sotto, make this more formal" rewrites the selected text; with nothing
   selected, "Sotto, write a thank-you note" writes new text.
 - **Words.** Names and terms Sotto should always spell your way.
+- **Languages.** Pick the ones you speak, and Sotto stops guessing at others.
+- **Quiet when you are.** Silence, key clicks and room noise are never typed or sent anywhere.
 - **Today.** Words over the last 30 days, speaking speed, time saved, streak, last thing you said.
 
 ## Speech engines

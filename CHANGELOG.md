@@ -2,6 +2,22 @@
 
 What's new in each version of Sotto.
 
+## 0.2.1
+
+**Sotto stays quiet when you do.**
+
+### New
+- **Pick the languages you speak.** Choose them during setup or in Settings › General. English is ticked to start with. Whisper and the cloud engines then choose from your languages instead of guessing at every one they know. Parakeet keeps to your alphabet, and Apple's engine listens in your main language.
+
+### Improved
+- Icons are bolder and easier to see.
+
+### Fixed
+- Holding the key without talking no longer types "Sotto", "Thank you" or other made-up words. Sotto now checks that someone is speaking first. If nobody is, nothing is transcribed or sent anywhere.
+
+### Good to know
+- If you had chosen a single language before, it carries over. "Auto-detect" becomes English, plus your Mac's language if that's a different one.
+
 ## 0.2.0
 
 **Faster, more private dictation, and a new look.**
