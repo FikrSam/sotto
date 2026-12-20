@@ -37,6 +37,105 @@ final class PolisherTests: XCTestCase {
     }
 }
 
+final class SpokenCorrectionsTests: XCTestCase {
+    private func check(_ said: String, _ want: String, line: UInt = #line) {
+        XCTAssertEqual(SpokenCorrections.resolve(said), want, line: line)
+    }
+
+    func testLikeForLikeCorrectionsAreSettled() {
+        check("Running uh, late, be there in ten, actually fifteen.", "Running uh, late, be there in fifteen.")
+        check("Send it on Wednesday, actually Thursday, once it's ready.", "Send it on Thursday, once it's ready.")
+        check("The budget is forty thousand, sorry, fourteen thousand dollars.", "The budget is fourteen thousand dollars.")
+        check("It costs $40, no, $45.50 a month.", "It costs $45.50 a month.")
+        check("We're in room twelve, sorry, room twenty, at nine.", "We're in room twenty, at nine.")
+        check("Not today. Come at two, no, three, no, four.", "Not today. Come at four.")
+        check("The export does nothing in Safari, no, Firefox. Can you fix it?", "The export does nothing in Firefox. Can you fix it?")
+        check("Send it to Daniel, I mean Daniela, before Friday.", "Send it to Daniela before Friday.")
+        check("Fly to Boston, wait, no, to Austin, for the week.", "Fly to Austin for the week.")
+        check("Sales rose twenty percent, I mean twelve percent, this year.", "Sales rose twelve percent, this year.")
+        check("I'll call tonight, no wait, tomorrow morning, from home.", "I'll call tomorrow morning, from home.")
+    }
+
+    func testPhrasesThatStartOverAreSettled() {
+        check("Get me a coffee, actually a tea, when you go.", "Get me a tea when you go.")
+        check("Update the login page, scratch that, the signup page, before launch.", "Update the signup page before launch.")
+        check("Put it by the window, no, by the door.", "Put it by the door.")
+        check("Bring an apple, sorry, a pear.", "Bring a pear.")
+        for said in ["I like the car, actually my sister does too.", "It's not the red one, actually the blue one.",
+                     "Turn off the light, sorry, the one in the hall.", "I have a car, no, the garage is empty."] {
+            check(said, said)
+        }
+    }
+
+    func testEverythingElseIsLeftToTheModel() {
+        for said in [
+            "I actually think it's better.", "No, I don't think so.", "We have no milk, no eggs and no bread.",
+            "Not Monday, actually Tuesday is better.", "It's not on Monday, actually Tuesday.",
+            "I need ten, actually fifteen would be better.", "I need ten, actually fifteen hundred is better.",
+            "I can't do today, sorry, tomorrow works.", "I'll take that one, sorry, one more thing.",
+            "See you at ten, sorry, two more things.", "Hi Tom, sorry, Maria, I was late.",
+            "I asked Tom, no, Maria already left.", "Dear Tom, sorry, Monday is full.",
+            "Make it blue, no, green.", "It was five, actually.", "There were ten, no one left.",
+        ] { check(said, said) }
+    }
+
+    func testModelSeesTheSettledText() {
+        XCTAssertTrue(Polisher.userPrompt("be there in ten, actually fifteen").contains("be there in fifteen"))
+    }
+}
+
+final class InventedTests: XCTestCase {
+    private func check(_ reply: String, said: String, _ want: String?, line: UInt = #line) {
+        XCTAssertEqual(Polisher.accept(reply, for: said), want, line: line)
+    }
+
+    func testInventedSubjectLineIsDropped() {
+        check("Subject: Running late\n\nI'll be there in fifteen.", said: "I'll be there in fifteen", "I'll be there in fifteen.")
+        check("**Subject:** Pricing\n\nThe subject of the meeting is pricing.", said: "the subject of the meeting is pricing",
+              "The subject of the meeting is pricing.")
+        check("Betreff: Termin\n\nIch komme morgen.", said: "ich komme morgen", "Ich komme morgen.")
+        check("Subject: Late", said: "I will be there soon", nil)
+    }
+
+    func testSpokenSubjectLineStays() {
+        let reply = "Subject: Quarterly report\n\nHi team, the numbers are in."
+        check(reply, said: "Subject, quarterly report. Hi team, the numbers are in.", reply)
+        check(reply, said: "Make the subject line quarterly report. Hi team, the numbers are in.", reply)
+        check("The subject is wrong.", said: "the subject is wrong", "The subject is wrong.")
+    }
+
+    func testInventedGreetingAndSignOffAreDropped() {
+        check("Hello, the build is done.", said: "the build is done", "The build is done.")
+        check("Hi [Name],\n\nThe build is done.\n\nBest regards,\n[Your Name]", said: "the build is done", "The build is done.")
+        check("Hi Sam,\n\nCan you look?", said: "Sam, can you look?", "Sam,\n\nCan you look?")
+        check("Can you fix it and add a test?\n\nThanks.", said: "can you fix it and add a test", "Can you fix it and add a test?")
+        check("Can you fix it? Thank you!", said: "can you fix it", "Can you fix it?")
+        check("Thanks for the notes. I'll send the draft on Thursday afternoon.\n\nBest,\nSotto",
+              said: "thanks for the notes I'll send the draft on Thursday afternoon",
+              "Thanks for the notes. I'll send the draft on Thursday afternoon.")
+    }
+
+    func testSpokenGreetingAndSignOffStay() {
+        let reply = "Hi Anna,\n\nJust checking in.\n\nThanks,\nBen"
+        check(reply, said: "Hi Anna, just checking in. Thanks, Ben.", reply)
+        check("Hi everyone, we shipped it.", said: "high everyone we shipped it", "Hi everyone, we shipped it.")
+        let ps = "It's done.\n\nThanks,\nBen\n\nP.S. Can you bring the blue folder?"
+        check(ps, said: "it's done thanks Ben P S can you bring the blue folder", ps)
+        check("It's done. Thanks!", said: "it's done thank you", "It's done. Thanks!")
+        check("Dear diary is a good title.", said: "deer diary is a good title", "Dear diary is a good title.")
+    }
+
+    func testSpokenBracketsStay() {
+        check("Use [name] as the key.", said: "use open bracket name close bracket as the key", "Use [name] as the key.")
+        check("Read items[0] first.", said: "read items zero first", "Read items[0] first.")
+    }
+
+    func testReplyThatKeepsNothingIsRejected() {
+        check("1. Sotto.", said: "I actually think the new design is better", nil)
+        check("555-1234", said: "five five five one two three four", "555-1234")
+    }
+}
+
 final class StatsTests: XCTestCase {
     private let now = Date()
     private func item(_ daysAgo: Int, _ text: String, seconds: Double) -> HistoryItem {

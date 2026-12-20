@@ -70,9 +70,9 @@ enum WritingStyle: String, CaseIterable, Identifiable {
         case .message:
             return "Casual chat message. Short, relaxed, lowercase is fine if the speaker sounds casual. No sign-off."
         case .email:
-            return "A clear, friendly email body. Use paragraphs. Add a greeting or sign-off only if the speaker said one."
+            return "Plain email paragraphs. The subject field is filled in elsewhere, so start with the message itself. Include a greeting or sign-off only if the speaker said one."
         case .prompt:
-            return "A precise instruction for an AI assistant. Keep every requirement, name and technical term exactly. Use a numbered list for separate steps."
+            return "A precise instruction for an AI assistant. Keep every requirement, name and technical term exactly. Use a numbered list only when the speaker lists several steps."
         case .notes:
             return "Concise notes. Bullet points, fragments are fine, drop filler sentences."
         }
