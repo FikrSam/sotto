@@ -5,6 +5,10 @@ Hold a key, speak, let go. Clean text lands at your cursor, in any Mac app.
 A free, open-source alternative to Wispr Flow, built as a native macOS menu bar app.
 Free by default: speech and clean-up run on your Mac with Apple's on-device models.
 
+<a href="https://sotto-mac.vercel.app"><img src="assets/demo.webp" width="100%" alt="Someone says “Hi Noor, um, I loved the, uh, first draft. Could we, um, make the ending shorter?” and Sotto types it into an email without the ums."></a>
+
+**[Download Sotto for Mac](https://github.com/FikrSam/sotto/releases/latest)** · [See more on the site](https://sotto-mac.vercel.app)
+
 ## What it does
 
 - **Dictation anywhere.** Hold your talk key (fn, any modifier, or a combination like ⌥ Space), talk, release.
