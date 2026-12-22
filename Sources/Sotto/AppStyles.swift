@@ -59,7 +59,7 @@ enum AppStyles {
 }
 
 /// Style page card: per-app rules.
-struct PerAppCard: View {
+struct PerAppStyles: View {
     @AppStorage(AppStyles.matchKey) private var match = true
     @State private var rules = AppStyles.rules
 
@@ -78,57 +78,48 @@ struct PerAppCard: View {
         return unique.values.sorted { ($0.localizedName ?? "") < ($1.localizedName ?? "") }
     }
 
+    @Environment(\.roomy) private var roomy
+
     var body: some View {
-        Card(padding: 14) {
-            VStack(spacing: 0) {
-                CardRow(title: "Match the app",
-                        info: "Uses a style for the app you're dictating into, like Email in Mail or AI prompt in Cursor. Other apps use the style above.") {
-                    Toggle("", isOn: $match).labelsHidden().toggleStyle(MonoSwitch())
-                }
-                if match {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                InfoLabel("Match the app",
+                          info: "Uses a style for the app you're dictating into, like Email in Mail or AI prompt in Cursor. Other apps use the voice above.")
+                    .font(.app(roomy ? 18 : 16, .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Toggle("Match the app", isOn: $match).labelsHidden().toggleStyle(MonoSwitch())
+            }
+            if match {
+                LazyVGrid(columns: StylePage.columns(5), spacing: 12) {
                     ForEach(installed, id: \.self) { id in
-                        RowDivider()
-                        row(id)
+                        AppTile(id: id, style: Binding(get: { rules[id] ?? .clean }, set: { set(id, $0) })) { remove(id) }
                     }
-                    RowDivider()
-                    HStack {
-                        Spacer()
-                        Menu("Add app") {
-                            ForEach(addable, id: \.processIdentifier) { app in
-                                Button(app.localizedName ?? app.bundleIdentifier ?? "App") {
-                                    if let id = app.bundleIdentifier { set(id, .clean) }
-                                }
-                            }
-                        }
-                        .menuStyle(.button)
-                        .buttonStyle(QuietButtonStyle())
-                        .fixedSize()
-                    }
-                    .frame(minHeight: 46)
+                    addTile
                 }
             }
-            .padding(.horizontal, 10)
         }
     }
 
-    private func row(_ id: String) -> some View {
-        HStack(spacing: 10) {
-            if let url = AppStyles.appURL(id) {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
-                    .resizable()
-                    .frame(width: 22, height: 22)
+    private var addTile: some View {
+        Menu {
+            ForEach(addable, id: \.processIdentifier) { app in
+                Button(app.localizedName ?? app.bundleIdentifier ?? "App") {
+                    if let id = app.bundleIdentifier { set(id, .clean) }
+                }
             }
-            Text(AppStyles.name(id)).font(.app(14))
-            Spacer()
-            MenuPicker(options: WritingStyle.allCases.map { ($0, $0.title) },
-                       selection: Binding(get: { rules[id] ?? .clean }, set: { set(id, $0) }))
-            Button { remove(id) } label: {
-                Icon("close", size: 14).foregroundStyle(.tertiary)
-            }
-            .buttonStyle(.plain)
-            .help("Remove")
+        } label: {
+            Icon("add", size: 22)
+                .foregroundStyle(Color.soft)
+                .frame(maxWidth: .infinity, minHeight: roomy ? 136 : 104)
+                .background(RoundedRectangle(cornerRadius: Radius.container, style: .circular).fill(Color.well))
+                .contentShape(Rectangle())
         }
-        .frame(minHeight: 44)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .help("Add app")
+        .accessibilityLabel("Add app")
     }
 
     private func set(_ id: String, _ style: WritingStyle) {
@@ -139,5 +130,50 @@ struct PerAppCard: View {
     private func remove(_ id: String) {
         rules[id] = nil
         AppStyles.rules = rules
+    }
+}
+
+/// One app and the style it gets. Click to change the style or remove the app.
+private struct AppTile: View {
+    let id: String
+    @Binding var style: WritingStyle
+    let remove: () -> Void
+
+    @Environment(\.roomy) private var roomy
+
+    var body: some View {
+        Menu {
+            Picker("Style", selection: $style) {
+                ForEach(WritingStyle.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
+            Divider()
+            Button("Remove", role: .destructive, action: remove)
+        } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top) {
+                    if let url = AppStyles.appURL(id) {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                            .resizable()
+                            .frame(width: 28, height: 28)
+                            .padding(-2) // app icons carry their own margin
+                    }
+                    Spacer()
+                    Icon(style.icon, size: 16).foregroundStyle(Color.accent)
+                }
+                Spacer(minLength: 12)
+                Text(AppStyles.name(id)).font(.app(14, .medium)).foregroundStyle(Color.text)
+                Text(style.title).font(.app(12)).foregroundStyle(Color.soft).padding(.top, 2)
+            }
+            .lineLimit(1)
+            .padding(roomy ? 18 : 14)
+            .frame(maxWidth: .infinity, minHeight: roomy ? 136 : 104, alignment: .leading)
+            .lifted()
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .accessibilityLabel("\(AppStyles.name(id)), \(style.title)")
     }
 }

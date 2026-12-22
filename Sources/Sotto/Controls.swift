@@ -7,54 +7,23 @@ import SwiftUI
 struct MonoSwitch: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         Button { configuration.isOn.toggle() } label: {
-            ZStack(alignment: configuration.isOn ? .trailing : .leading) {
-                Capsule()
-                    .fill(configuration.isOn ? Color.brand : Color.primary.opacity(0.16))
-                Circle()
-                    .fill(configuration.isOn ? Color.onBrand : Color.knob)
-                    .padding(2.5)
-            }
-            .frame(width: 38, height: 22)
-            .animation(.spring(duration: 0.25, bounce: 0.2), value: configuration.isOn)
-            .contentShape(Capsule())
+            SwitchShape(on: configuration.isOn).contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
     }
 }
 
-/// Segmented choice with a selection that slides.
-struct SegmentedControl<Value: Hashable>: View {
-    let options: [(value: Value, title: String)]
-    @Binding var selection: Value
-    @Namespace private var slide
-
+/// What a switch looks like, on its own or inside a tile that is the switch.
+struct SwitchShape: View {
+    let on: Bool
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(options, id: \.value) { option in
-                let selected = option.value == selection
-                Button { selection = option.value } label: {
-                    Text(option.title)
-                        .font(.app(12.5, .medium))
-                        .foregroundStyle(selected ? Color.primary : Color.secondary)
-                        .padding(.horizontal, 12)
-                        .frame(height: 26)
-                        .background {
-                            if selected {
-                                RoundedRectangle(cornerRadius: 6, style: .circular)
-                                    .fill(Color.segment)
-                                    .matchedGeometryEffect(id: "selection", in: slide)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
+        ZStack(alignment: on ? .trailing : .leading) {
+            Capsule().fill(on ? Color.brand : Color.primary.opacity(0.16))
+            Circle().fill(on ? Color.onBrand : Color.knob).padding(2.5)
         }
-        .padding(3)
-        .background(RoundedRectangle(cornerRadius: 8, style: .circular).fill(Color.well))
-        .animation(.spring(duration: 0.28, bounce: 0.15), value: selection)
+        .frame(width: 38, height: 22)
+        .animation(.spring(duration: 0.25, bounce: 0.2), value: on)
     }
 }
 
@@ -83,7 +52,7 @@ struct MenuPicker<Value: Hashable>: View {
                 Text(current).font(.app(13, .medium))
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.soft)
             }
             .padding(.horizontal, 12)
             .frame(height: 30)
@@ -101,10 +70,6 @@ extension Color {
     /// Switch knob when off.
     static let knob = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.85, alpha: 1) : .white
-    })
-    /// The selected segment.
-    static let segment = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.14) : .white
     })
 }
 
@@ -125,7 +90,7 @@ struct ShortcutRecorder: View {
                         if recording {
                             Text(held.isEmpty ? "Press keys…" : held.map(\.symbol).joined(separator: " "))
                                 .font(.app(13, .medium))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.soft)
                         } else {
                             ForEach(app.shortcut.parts, id: \.self) { Keycap(label: $0, size: 12) }
                         }
@@ -140,11 +105,11 @@ struct ShortcutRecorder: View {
                 .accessibilityLabel(recording ? "Recording shortcut. Press keys." : "Talk key: \(app.shortcut.display). Click to change.")
 
                 if !recording && app.shortcut != .fn {
-                    Button("Reset") { app.setShortcut(.fn) }.buttonStyle(QuietButtonStyle())
+                    IconButton("reset", "Reset to fn") { app.setShortcut(.fn) }
                 }
             }
             if let warning {
-                Text(warning).font(.app(11.5)).foregroundStyle(.secondary)
+                Text(warning).font(.app(12)).foregroundStyle(Color.soft)
             }
         }
         .onDisappear { if recording { stop() } }

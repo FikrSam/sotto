@@ -207,6 +207,13 @@ actor ModelRunner {
         return try await asr.transcribe(audio, decoderState: &state, language: hint).text
     }
 
+    /// Downloaded models need Apple silicon.
+    nonisolated static var runsHere: Bool { SystemInfo.isAppleSilicon }
+
+    nonisolated static func parakeetKnows(_ codes: [String]) -> Bool {
+        codes.allSatisfy { Language(rawValue: $0) != nil }
+    }
+
     /// Parakeet guesses among its own 25 languages and can't be told a list,
     /// but it can keep to one alphabet, which stops Latin turning Cyrillic and
     /// back. Only when all your languages it knows share one.

@@ -14,7 +14,17 @@ enum Provider: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    static let free: [Provider] = [.onDevice, .parakeet, .whisper, .groq, .gemini]
+    static let onThisMac: [Provider] = [.parakeet, .onDevice, .whisper]
+    static let freeWithKey: [Provider] = [.groq, .gemini]
+    static let paid: [Provider] = [.openai, .deepgram]
+
+    /// The best free engine that stays on this Mac: Parakeet if it knows all
+    /// your languages, else Whisper, else (Intel) Apple's.
+    static func recommended(languages: [String], appleSilicon: Bool = ModelRunner.runsHere,
+                            appleModel: Bool = OnDevice.isSupported) -> Provider {
+        guard appleSilicon else { return appleModel ? .onDevice : .groq }
+        return ModelRunner.parakeetKnows(languages) ? .parakeet : .whisper
+    }
 
     /// Downloaded models that run on this Mac.
     var localModel: LocalModel? {
@@ -24,7 +34,6 @@ enum Provider: String, CaseIterable, Identifiable {
         default: return nil
         }
     }
-    static let paid: [Provider] = [.openai, .deepgram]
 
     var name: String {
         switch self {
@@ -52,11 +61,11 @@ enum Provider: String, CaseIterable, Identifiable {
 
     var icon: String {
         switch self {
-        case .onDevice: return "laptop"
-        case .parakeet: return "hare"
+        case .onDevice: return "apple"
+        case .parakeet: return "bird"
         case .whisper: return "globe"
         case .groq: return "bolt"
-        case .gemini: return "sparkles"
+        case .gemini: return "sparkle"
         case .openai: return "cloud"
         case .deepgram: return "waveform"
         }
@@ -177,7 +186,9 @@ enum Polish {
         if reply == nil, OnDevicePolish.isAvailable {
             reply = try? await OnDevicePolish.respond(system: system, user: user)
         }
-        return reply.flatMap { Polisher.accept($0, for: raw) }
+        let text = reply.flatMap { Polisher.accept($0, for: raw) }
+        // Lowercase is a choice in a chat, and a slip in an email.
+        return style == .email || style == .clean ? text.map { TextRules.capitalizeOpening($0, vocabulary) } : text
     }
 }
 

@@ -7,7 +7,6 @@ struct HomePage: View {
     @EnvironmentObject var app: AppState
     @Binding var page: Page
     @State private var query = ""
-    @State private var searching = false
     @State private var limit = 150
 
     private var matches: [HistoryItem] {
@@ -17,137 +16,97 @@ struct HomePage: View {
         }
     }
 
+    @Environment(\.roomy) private var roomy
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 30) {
+        VStack(alignment: .leading, spacing: roomy ? 44 : 32) {
             greeting
-            HStack(alignment: .top, spacing: 24) {
-                history.frame(maxWidth: .infinity)
-                side.frame(width: 240)
-            }
+            history
         }
     }
 
-    // MARK: Greeting
+    // MARK: Header
 
     private var greeting: some View {
         HStack(spacing: 10) {
             if app.isReady {
-                Text("Hey \(Self.firstName), hold")
-                ForEach(app.shortcut.parts, id: \.self) { Keycap(label: $0, size: 22) }
-                Text("to talk")
+                HStack(spacing: 10) {
+                    Text("Hold")
+                    ForEach(app.shortcut.parts, id: \.self) { Keycap(label: $0, size: roomy ? 27 : 22) }
+                    Text("to talk")
+                }
+                .accessibilityElement(children: .combine)
             } else {
-                Text("Hey \(Self.firstName), let's get you set up")
+                Text("Almost ready")
                 Button("Finish setup") { page = .setup }.buttonStyle(BrandButtonStyle())
             }
+            Spacer(minLength: 12)
+            if !app.history.isEmpty {
+                HStack(spacing: 16) {
+                    stat("words", app.stats.wordsAll.formatted(), "words in total")
+                    stat("speed", "\(app.stats.wpm)", "words per minute")
+                    stat("streak", "\(app.stats.streak)", app.stats.streak == 1 ? "day in a row" : "days in a row")
+                }
+                SearchControl(query: $query)
+            }
         }
-        .font(.app(28, .semibold))
+        .font(.app(roomy ? 34 : 28, .semibold))
+        .lineLimit(1)
     }
 
-    private static var firstName: String {
-        NSFullUserName().split(separator: " ").first.map(String.init) ?? "there"
+    private func stat(_ icon: String, _ value: String, _ meaning: String) -> some View {
+        HStack(spacing: 6) {
+            Icon(icon, size: roomy ? 18 : 16).foregroundStyle(Color.accent)
+            Text(value).font(.app(roomy ? 16 : 14, .medium)).foregroundStyle(Color.text)
+        }
+        .fixedSize()
+        .help("\(value) \(meaning)")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(value) \(meaning)")
     }
 
     // MARK: History
 
     private var history: some View {
-        let shown = Array(matches.prefix(limit))
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                SectionLabel(query.isEmpty ? "Recent dictations" : "Search results")
-                Spacer()
-                if searching {
-                    HStack(spacing: 6) {
-                        Icon("search", size: 13).foregroundStyle(.secondary)
-                        TextField("Search", text: $query).textFieldStyle(.plain).font(.app(13.5))
-                    }
-                    .padding(.horizontal, 10)
-                    .frame(width: 220, height: 30)
-                    .sunken()
+        // Searching looks through everything; otherwise the newest gets its own card.
+        let latest = query.trimmed.isEmpty ? app.history.first : nil
+        let shown = Array(matches.dropFirst(latest == nil ? 0 : 1).prefix(limit))
+        return VStack(alignment: .leading, spacing: 32) {
+            if let latest {
+                PageSection("Latest") {
+                    LatestCard(item: latest).id(latest.id).transition(.opacity)
                 }
-                Button {
-                    searching.toggle()
-                    if !searching { query = "" }
-                } label: {
-                    Icon(searching ? "close" : "search", size: 16).foregroundStyle(.secondary).frame(width: 28, height: 28)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(searching ? "Close search" : "Search")
+            } else if app.history.isEmpty {
+                empty
+            } else if shown.isEmpty {
+                NoMatches(query: query)
             }
+            ForEach(Self.groups(shown), id: \.title) { group in
+                PageSection(group.title) {
+                    ListBox { ForEach(group.items) { HistoryRow(item: $0) } }
+                }
+            }
+            if matches.count > limit + (latest == nil ? 0 : 1) {
+                IconButton("more", "Show more", kind: .quiet) { limit += 150 }
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .animation(.smooth(duration: 0.3), value: latest?.id)
+    }
 
-            if shown.isEmpty {
-                Card {
-                    Text(app.history.isEmpty ? "Your dictations will show up here." : "No matches.")
-                        .font(.app(15))
-                        .foregroundStyle(.tertiary)
-                        .frame(maxWidth: .infinity, minHeight: 110)
-                }
-            } else {
-                ForEach(Self.groups(shown), id: \.title) { group in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(group.title)
-                            .font(.app(12.5, .medium))
-                            .foregroundStyle(.tertiary)
-                            .padding(.leading, 4)
-                            .padding(.top, 6)
-                        Card(padding: 0) {
-                            LazyVStack(spacing: 0) {
-                                ForEach(group.items) { item in
-                                    HistoryRow(item: item)
-                                    if item.id != group.items.last?.id { RowDivider() }
-                                }
-                            }
-                        }
-                    }
-                }
-                if matches.count > limit {
-                    Button("Show more") { limit += 150 }
-                        .buttonStyle(QuietButtonStyle())
-                        .frame(maxWidth: .infinity)
-                }
-            }
+    /// Before your first dictation: what Sotto will do with it.
+    @ViewBuilder private var empty: some View {
+        if Prefs.currentCleanup == .none {
+            PageSection("Your words land here") { example(raw: nil) }
+        } else {
+            PageSection("Talk like you talk") { example(raw: "um so I think we should, uh, ship it friday") }
         }
     }
 
-    // MARK: Side column
-
-    private var side: some View {
-        let s = app.stats
-        return VStack(spacing: 16) {
-            Card(padding: 24) {
-                VStack(alignment: .leading, spacing: 16) {
-                    stat(s.wordsAll.formatted(), "total words")
-                    stat("\(s.wpm)", "words per minute")
-                    stat("\(s.streak)", s.streak == 1 ? "day streak" : "days streak")
-                }
-            }
-            Card(padding: 22) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Tip").font(.app(15, .semibold))
-                    Text(Self.tip).font(.app(13.5)).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-    }
-
-    private func stat(_ value: String, _ label: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(value).font(.app(30, .regular)).monospacedDigit()
-            Text(label).font(.app(15)).foregroundStyle(.secondary)
-        }
-    }
-
-    /// One tip a day.
-    private static var tip: String {
-        let tips = [
-            "Select text and say “Sotto, make this more formal” to rewrite it.",
-            "Double-tap your talk key to keep talking without holding it.",
-            "Add names to the Dictionary so Sotto always spells them right.",
-            "Save text you type often as a Snippet, then just say its trigger.",
-            "Press esc while talking to cancel.",
-        ]
-        let day = Calendar.current.ordinality(of: .day, in: .era, for: Date()) ?? 0
-        return tips[day % tips.count]
+    private func example(raw: String?) -> some View {
+        BeforeAfter(raw: raw, text: "So I think we should ship it Friday.")
+            .padding(roomy ? 32 : 24)
+            .lifted()
     }
 
     struct Group { let title: String; let items: [HistoryItem] }
@@ -177,79 +136,77 @@ struct HomePage: View {
 
 struct InsightsPage: View {
     @EnvironmentObject var app: AppState
+    @Environment(\.roomy) private var roomy
 
     var body: some View {
         let s = app.stats
         let days = s.recentWords(30)
-        VStack(alignment: .leading, spacing: 18) {
-            PageHeader("Insights", subtitle: "Your voice, over time.")
+        VStack(alignment: .leading, spacing: 12) {
+            PageHeader("Insights").padding(.bottom, -12)
 
-            VoiceCard(days: days, words: days.reduce(0, +), dictations: s.recentCount(30))
+            VoiceCard(days: days, dictations: s.recentCount(30))
 
-            Card(padding: 0) {
-                HStack(spacing: 0) {
-                    StatCell(value: "\(s.wpm)", unit: "wpm", label: "Speaking speed",
-                             info: "How fast you talk on average. Most people type about 40 wpm.")
-                    divider
-                    StatCell(value: "\(s.minutesSaved)", unit: "min", label: "Time saved",
-                             info: "Time you'd have spent typing the same words at 40 wpm, minus the time spent talking.")
-                    divider
-                    StatCell(value: s.wordsAll.formatted(), unit: "words", label: "All time",
-                             info: "Every word you've dictated with Sotto.")
-                    divider
-                    StatCell(value: "\(s.streak)", unit: s.streak == 1 ? "day" : "days", label: "Streak",
-                             info: "Days in a row you've dictated something.")
-                }
-                .fixedSize(horizontal: false, vertical: true)
+            LazyVGrid(columns: StylePage.columns(4), spacing: 12) {
+                StatTile(icon: "speed", value: s.wordsAll == 0 ? "–" : "\(s.wpm)", unit: "wpm",
+                         info: "How fast you talk on average. Most people type about 40 wpm.")
+                StatTile(icon: "saved", value: "\(s.minutesSaved)", unit: "min saved",
+                         info: "Time you'd have spent typing the same words at 40 wpm, minus the time spent talking.")
+                StatTile(icon: "words", value: s.wordsAll.formatted(), unit: "words in all",
+                         info: "Every word you've dictated with Sotto.")
+                StatTile(icon: "streak", value: "\(s.streak)", unit: s.streak == 1 ? "day in a row" : "days in a row",
+                         info: "Days in a row you've dictated something.")
             }
         }
-    }
-
-    private var divider: some View {
-        Rectangle().fill(Color.line).frame(width: 1).padding(.vertical, 20)
     }
 }
 
-/// The hero: the last 30 days drawn like the logo, ending in a full stop.
+/// The last 30 days, drawn like the logo. Point at a day and the headline
+/// shows that day instead of the total.
 private struct VoiceCard: View {
     let days: [Int]
-    let words: Int
     let dictations: Int
+    @State private var day: Int?
+    @Environment(\.roomy) private var roomy
+
+    private var total: Int { days.reduce(0, +) }
 
     var body: some View {
-        Card(padding: 26) {
-            VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 6) {
-                    CardLabel("Last 30 days", info: "Each bar is a day, taller for more words. Today is the full stop at the end.")
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(words.formatted())
-                            .font(.app(54, .medium))
-                            .monospacedDigit()
-                            .contentTransition(.numericText())
-                        Text(words == 1 ? "word" : "words")
-                            .font(.app(20))
-                            .foregroundStyle(.secondary)
-                    }
-                    Text(caption)
-                        .font(.app(13))
-                        .foregroundStyle(.secondary)
+        let shown = day.map { days[$0] } ?? total
+        VStack(alignment: .leading, spacing: roomy ? 44 : 32) {
+            HStack(alignment: .firstTextBaseline) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(shown.formatted())
+                        .font(.app(roomy ? 64 : 54, .medium))
+                        .contentTransition(.numericText())
+                    Text(shown == 1 ? "word" : "words")
+                        .font(.app(22))
+                        .foregroundStyle(Color.soft)
                 }
-                VoiceBars(values: days)
-                    .frame(height: 112)
-                HStack {
-                    Text("30 days ago")
-                    Spacer()
-                    Text("Today")
+                Spacer()
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text(day.map(date) ?? "Last 30 days").font(.app(14, .medium))
+                    // Kept in place while pointing at a day, so nothing jumps.
+                    Text(caption).font(.app(13)).foregroundStyle(Color.soft).opacity(day == nil ? 1 : 0)
                 }
-                .font(.app(11.5))
-                .foregroundStyle(.tertiary)
             }
+            .animation(.snappy(duration: 0.2), value: day)
+
+            VoiceBars(values: days, day: $day, label: { "\(date($0)), \(days[$0]) words" })
+                .frame(height: roomy ? 280 : 180)
         }
+        .padding(roomy ? 36 : 28)
+        .lifted()
+    }
+
+    private func date(_ i: Int) -> String {
+        if i == days.count - 1 { return "Today" }
+        let d = Calendar.current.date(byAdding: .day, value: i - (days.count - 1), to: Date())!
+        return d.formatted(.dateTime.weekday(.wide).month().day())
     }
 
     private var caption: String {
-        guard words > 0 else { return "Your first words will start the line." }
-        let pages = Double(words) / 300
+        guard total > 0 else { return "Your first words will start the line" }
+        let pages = Double(total) / 300
         let pageText = pages < 1 ? "Less than a page" : "About \(Int(pages.rounded())) \(pages.rounded() == 1 ? "page" : "pages")"
         return "\(pageText) · \(dictations) \(dictations == 1 ? "dictation" : "dictations")"
     }
@@ -257,96 +214,83 @@ private struct VoiceCard: View {
 
 private struct VoiceBars: View {
     let values: [Int]
+    @Binding var day: Int?
+    let label: (Int) -> String
     @State private var grown = false
 
     var body: some View {
         GeometryReader { geo in
-            let slot = geo.size.width / CGFloat(values.count + 1)
-            let bar = min(14, max(4, slot * 0.55))
+            let slot = geo.size.width / CGFloat(max(1, values.count))
+            let bar = min(20, max(6, slot * 0.5))
             let most = max(1, values.max() ?? 1)
             HStack(spacing: 0) {
                 ForEach(values.indices, id: \.self) { i in
                     let v = values[i]
-                    let full = v == 0 ? bar : max(bar, CGFloat(v) / CGFloat(most) * geo.size.height)
+                    let full = v == 0 ? bar : max(bar * 1.4, CGFloat(v) / CGFloat(most) * geo.size.height)
                     Capsule()
-                        .fill(Color.brand)
-                        .opacity(v == 0 ? 0.16 : (i == values.count - 1 ? 1 : 0.8))
+                        .fill(Color.accent)
+                        .opacity(day == i ? 1 : (v == 0 ? 0.16 : (day == nil ? 0.9 : 0.45)))
                         .frame(width: bar, height: grown ? full : bar)
-                        .frame(width: slot, height: geo.size.height)
-                        .help(tooltip(i, v))
                         .animation(.spring(duration: 0.6, bounce: 0.2).delay(Double(i) * 0.012), value: grown)
+                        .frame(width: slot, height: geo.size.height)
+                        .contentShape(Rectangle())
+                        .accessibilityElement()
+                        .accessibilityLabel(label(i))
                 }
-                // The full stop.
-                Circle()
-                    .fill(Color.brand)
-                    .frame(width: bar, height: bar)
-                    .frame(width: slot, height: geo.size.height)
+            }
+            .animation(.easeOut(duration: 0.12), value: day)
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let p): day = min(values.count - 1, max(0, Int(p.x / slot)))
+                case .ended: day = nil
+                }
             }
         }
         .onAppear { grown = true }
     }
-
-    private func tooltip(_ i: Int, _ words: Int) -> String {
-        let date = Calendar.current.date(byAdding: .day, value: i - (values.count - 1), to: Date())!
-        return "\(date.formatted(.dateTime.weekday(.wide).month().day())) · \(words) words"
-    }
 }
 
-private struct StatCell: View {
+/// One number: its icon on top, the figure below, like the other tiles.
+private struct StatTile: View {
+    let icon: String
     let value: String
     let unit: String
-    let label: String
     let info: String
+    @Environment(\.roomy) private var roomy
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            CardLabel(label, info: info)
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Text(value)
-                    .font(.app(34, .medium))
-                    .monospacedDigit()
-                    .contentTransition(.numericText())
-                Text(unit)
-                    .font(.app(14))
-                    .foregroundStyle(.secondary)
-            }
+        VStack(alignment: .leading, spacing: 0) {
+            Icon(icon, size: 22).foregroundStyle(Color.accent)
+            Spacer(minLength: 16)
+            Text(value)
+                .font(.app(roomy ? 34 : 28, .medium))
+                .contentTransition(.numericText())
+            Text(unit)
+                .font(.app(13))
+                .foregroundStyle(Color.soft)
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 22)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .lineLimit(1)
+        .padding(roomy ? 22 : 18)
+        .frame(maxWidth: .infinity, minHeight: roomy ? 164 : 132, alignment: .leading)
+        .lifted()
+        .help(info)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(info)
     }
 }
 
-struct CopyButton: View {
-    let text: String
-    @State private var copied = false
-
-    var body: some View {
-        Button {
-            Paster.copy(text)
-            copied = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
-        } label: {
-            HStack(spacing: 5) {
-                Icon(copied ? "check" : "copy", size: 14)
-                Text(copied ? "Copied" : "Copy")
-            }
-            .font(.app(12, .medium))
-            .foregroundStyle(.secondary)
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-/// Filled ink/cream button.
+/// The main button: white, or black in light mode.
 struct BrandButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.app(13, .semibold))
             .foregroundStyle(Color.onBrand)
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
-            .lifted(Radius.inner, fill: .brand, depth: configuration.isPressed ? 0.1 : 0.35)
+            .lifted(Radius.inner, fill: .brand, shadow: .clear)
+            .opacity(configuration.isPressed ? 0.85 : (isEnabled ? 1 : 0.4))
             .offset(y: configuration.isPressed ? 0.5 : 0)
     }
 }
@@ -359,23 +303,24 @@ private struct HistoryRow: View {
     @State private var hover = false
     @State private var showOriginal = false
     @State private var copied = false
+    @Environment(\.roomy) private var roomy
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 18) {
             Text(item.date.formatted(.dateTime.hour().minute()))
-                .font(.app(12))
-                .monospacedDigit()
-                .foregroundStyle(.tertiary)
+                .font(.mono(12))
+                .foregroundStyle(Color.faint)
                 .frame(width: 70, alignment: .leading)
             VStack(alignment: .leading, spacing: 4) {
                 if showOriginal, let raw = item.raw {
-                    Text("Before clean-up").font(.app(11.5, .semibold)).foregroundStyle(.secondary)
-                    Text(raw).font(.app(14)).foregroundStyle(.secondary).lineSpacing(3)
+                    Text("You said").font(.app(12, .semibold)).foregroundStyle(Color.soft)
+                    Text(Edits.marked(raw, against: item.text)).font(.app(roomy ? 16 : 14)).foregroundStyle(Color.soft).lineSpacing(3)
                 } else {
-                    Text(item.text).font(.app(14)).lineSpacing(3).lineLimit(4)
+                    Text(item.text).font(.app(roomy ? 16 : 14)).lineSpacing(3).lineLimit(4)
                 }
             }
             .textSelection(.enabled)
+            .frame(maxWidth: 740, alignment: .leading) // longer lines are hard to read
             .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 2) {
                 action(copied ? "check" : "copy", copied ? "Copied" : "Copy") {
@@ -384,7 +329,7 @@ private struct HistoryRow: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
                 }
                 if item.raw != nil {
-                    action("undo", showOriginal ? "Show cleaned-up text" : "Undo AI edit: show what you said") {
+                    action("undo", showOriginal ? "Show cleaned-up text" : "Show what you said") {
                         showOriginal.toggle()
                     }
                 }
@@ -392,22 +337,13 @@ private struct HistoryRow: View {
             }
             .opacity(hover || showOriginal || copied ? 1 : 0)
         }
-        .padding(.vertical, 14)
-        .padding(.horizontal, 20)
-        .background(Color.primary.opacity(hover ? 0.035 : 0))
+        .padding(.vertical, roomy ? 20 : 16)
+        .background(RowHighlight(on: hover))
         .onHover { hover = $0 }
     }
 
     private func action(_ icon: String, _ help: String, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) {
-            Icon(icon, size: 15)
-                .foregroundStyle(.secondary)
-                .frame(width: 28, height: 28)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
-        .accessibilityLabel(help)
+        IconButton(icon, help, action: run)
     }
 }
 
@@ -417,42 +353,41 @@ struct StylePage: View {
     @EnvironmentObject var app: AppState
     @AppStorage(Prefs.style) private var style = WritingStyle.clean.rawValue
     @AppStorage(Prefs.cleanup) private var cleanupRaw = Prefs.currentCleanup.rawValue
+    /// Every row of tiles spans the page, so all their outer edges line up.
+    static func columns(_ n: Int) -> [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: 12), count: n)
+    }
+
     private var polish: Bool { cleanupRaw != Cleanup.none.rawValue }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            PageHeader("Style", subtitle: "How Sotto writes what you say.")
+    @Environment(\.roomy) private var roomy
 
-            Card {
-                VStack(alignment: .leading, spacing: 16) {
-                    CardLabel("Clean-up", info: "How much Sotto rewrites what you said. Runs on Groq when that's your engine, otherwise on Apple Intelligence on this Mac. Each dictation keeps what you said, so you can undo the edit from History.")
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 12)], spacing: 12) {
-                        ForEach(Cleanup.allCases) { level in
-                            CleanupTile(level: level, selected: cleanupRaw == level.rawValue) {
-                                cleanupRaw = level.rawValue
-                            }
+    var body: some View {
+        VStack(alignment: .leading, spacing: roomy ? 52 : 40) {
+            PageHeader("Style").padding(.bottom, -22)
+
+            PageSection("Clean-up", info: "How much Sotto rewrites what you said. Runs on Groq when that's your engine, otherwise on Apple Intelligence on this Mac. Each dictation keeps what you said, so you can undo the edit from History.") {
+                LazyVGrid(columns: Self.columns(3), spacing: 12) {
+                    ForEach(Cleanup.allCases) { level in
+                        CleanupTile(level: level, selected: cleanupRaw == level.rawValue) {
+                            cleanupRaw = level.rawValue
                         }
                     }
                 }
             }
 
-            Card {
-                VStack(alignment: .leading, spacing: 16) {
-                    CardLabel("Voice")
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 12)], spacing: 12) {
+            Group {
+                PageSection("Voice") {
+                    LazyVGrid(columns: Self.columns(5), spacing: 12) {
                         ForEach(WritingStyle.allCases) { s in
                             StyleTile(style: s, selected: style == s.rawValue) { style = s.rawValue }
                         }
                     }
                 }
-                .disabled(!polish)
-                .opacity(polish ? 1 : 0.4)
+                PerAppStyles()
             }
-
-            PerAppCard()
-                .disabled(!polish)
-                .opacity(polish ? 1 : 0.4)
-
+            .disabled(!polish)
+            .opacity(polish ? 1 : 0.4)
         }
     }
 }
@@ -461,26 +396,26 @@ private struct CleanupTile: View {
     let level: Cleanup
     let selected: Bool
     let action: () -> Void
+    @Environment(\.roomy) private var roomy
 
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(level.title).font(.app(16, .semibold))
-                Text(level.summary).font(.app(12.5)).opacity(0.7)
                 Spacer(minLength: 10)
                 Text(level.example)
-                    .font(.app(12.5))
-                    .opacity(0.55)
+                    .font(.app(12))
+                    .foregroundStyle(selected ? Color.text : Color.soft)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, minHeight: 124, alignment: .topLeading)
-            .foregroundStyle(selected ? Color.onBrand : .primary)
-            .lifted(fill: selected ? .brand : .tile, depth: selected ? 0.6 : 0.4)
+            .padding(roomy ? 18 : 14)
+            .frame(maxWidth: .infinity, minHeight: roomy ? 136 : 104, alignment: .topLeading)
+            .choice(selected: selected, fill: .card)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(level.summary)
         .animation(.spring(duration: 0.25), value: selected)
     }
 }
@@ -489,26 +424,23 @@ private struct StyleTile: View {
     let style: WritingStyle
     let selected: Bool
     let action: () -> Void
+    @Environment(\.roomy) private var roomy
 
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Icon(style.icon, size: 22)
-                    Spacer()
-                    InfoTip(style.instruction)
-                }
+                Icon(style.icon, size: 22, filled: selected).foregroundStyle(selected ? Color.accent : Color.text)
                 Spacer()
                 Text(style.title)
-                    .font(.app(17, .medium))
+                    .font(.app(16, .medium))
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, minHeight: 104, alignment: .leading)
-            .foregroundStyle(selected ? Color.onBrand : .primary)
-            .lifted(fill: selected ? .brand : .tile, depth: selected ? 0.6 : 0.4)
+            .padding(roomy ? 18 : 14)
+            .frame(maxWidth: .infinity, minHeight: roomy ? 136 : 104, alignment: .leading)
+            .choice(selected: selected, fill: .card)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(style.instruction)
         .animation(.spring(duration: 0.25), value: selected)
     }
 }
@@ -517,7 +449,7 @@ private struct StyleTile: View {
 
 struct DictionaryPage: View {
     @EnvironmentObject var app: AppState
-    @State private var adding = false
+    @State private var draft: WordDraft?
     @State private var query = ""
 
     private var entries: [WordEntry] {
@@ -528,37 +460,57 @@ struct DictionaryPage: View {
     }
 
     var body: some View {
-        ListPage(title: "Dictionary", subtitle: "Names and terms Sotto should spell your way.",
-                 query: $query, addTitle: "Add new", add: { adding = true }) {
-            if entries.isEmpty {
-                EmptyList(text: app.dictionary.isEmpty ? "No words yet. Add names, jargon or anything Sotto gets wrong." : "No matches.")
+        ListPage(title: "Dictionary", query: $query, addTitle: "Add word", add: { draft = WordDraft() }) {
+            if app.dictionary.isEmpty {
+                Starters("Teach Sotto your words") {
+                    StarterTile(icon: "person", title: "Your name", detail: NSFullUserName()) {
+                        draft = WordDraft(word: NSFullUserName())
+                    }
+                    StarterTile(icon: "building", title: "A company or product", detail: "Spelled your way, every time") {
+                        draft = WordDraft()
+                    }
+                    StarterTile(icon: "correct", title: "Fix a misspelling", detail: "“sarah” → Sara") {
+                        draft = WordDraft(correct: true)
+                    }
+                }
+            } else if entries.isEmpty {
+                NoMatches(query: query)
             } else {
-                Card(padding: 0) {
-                    LazyVStack(spacing: 0) {
-                        ForEach(entries) { entry in
-                            ListRow(remove: { app.dictionary.removeAll { $0.id == entry.id } }) {
-                                if let heard = entry.heardAs, !heard.isEmpty {
-                                    Text("\(heard) → \(entry.word)")
-                                } else {
-                                    Text(entry.word)
-                                }
+                ListBox {
+                    ForEach(entries) { entry in
+                        ListRow(remove: { app.dictionary.removeAll { $0.id == entry.id } }) {
+                            if let heard = entry.heardAs, !heard.isEmpty {
+                                Becomes(from: heard, to: entry.word)
+                            } else {
+                                Text(entry.word)
                             }
-                            if entry.id != entries.last?.id { RowDivider() }
                         }
                     }
                 }
             }
         }
-        .sheet(isPresented: $adding) { AddWordSheet().environmentObject(app) }
+        .sheet(item: $draft) { AddWordSheet($0).environmentObject(app) }
     }
+}
+
+/// What the "Add to dictionary" dialog opens with.
+private struct WordDraft: Identifiable {
+    let id = UUID()
+    var word = ""
+    var correct = false
 }
 
 private struct AddWordSheet: View {
     @EnvironmentObject var app: AppState
     @Environment(\.dismiss) private var dismiss
-    @State private var correct = false
-    @State private var word = ""
+    @State private var correct: Bool
+    @State private var word: String
     @State private var heardAs = ""
+
+    init(_ draft: WordDraft) {
+        _word = State(initialValue: draft.word)
+        _correct = State(initialValue: draft.correct)
+    }
 
     var body: some View {
         DialogShell(title: "Add to dictionary", confirm: "Add word", canConfirm: !word.trimmed.isEmpty
@@ -588,7 +540,7 @@ private struct AddWordSheet: View {
 
 struct SnippetsPage: View {
     @EnvironmentObject var app: AppState
-    @State private var adding = false
+    @State private var draft: SnippetDraft?
     @State private var query = ""
 
     private var snippets: [Snippet] {
@@ -599,32 +551,49 @@ struct SnippetsPage: View {
     }
 
     var body: some View {
-        ListPage(title: "Snippets", subtitle: "Say a trigger, get the full text.",
-                 query: $query, addTitle: "Add new", add: { adding = true }) {
-            if snippets.isEmpty {
-                EmptyList(text: app.snippets.isEmpty ? "No snippets yet. Save an address, a link or a reply you type often." : "No matches.")
+        ListPage(title: "Snippets", query: $query, addTitle: "Add snippet", add: { draft = SnippetDraft() }) {
+            if app.snippets.isEmpty {
+                Starters("Say a little, get a lot") {
+                    StarterTile(icon: "mail", title: "“my email”", detail: "Your email address") {
+                        draft = SnippetDraft(trigger: "my email")
+                    }
+                    StarterTile(icon: "place", title: "“my address”", detail: "Street and city") {
+                        draft = SnippetDraft(trigger: "my address")
+                    }
+                    StarterTile(icon: "signature", title: "“sign off”", detail: "How you end a message") {
+                        draft = SnippetDraft(trigger: "sign off")
+                    }
+                }
+            } else if snippets.isEmpty {
+                NoMatches(query: query)
             } else {
-                Card(padding: 0) {
-                    LazyVStack(spacing: 0) {
-                        ForEach(snippets) { snippet in
-                            ListRow(remove: { app.snippets.removeAll { $0.id == snippet.id } }) {
-                                Text("\(snippet.trigger) → \(snippet.text.replacingOccurrences(of: "\n", with: " "))")
-                            }
-                            if snippet.id != snippets.last?.id { RowDivider() }
+                ListBox {
+                    ForEach(snippets) { snippet in
+                        ListRow(remove: { app.snippets.removeAll { $0.id == snippet.id } }) {
+                            Becomes(from: snippet.trigger, to: snippet.text.replacingOccurrences(of: "\n", with: " "))
                         }
                     }
                 }
             }
         }
-        .sheet(isPresented: $adding) { AddSnippetSheet().environmentObject(app) }
+        .sheet(item: $draft) { AddSnippetSheet($0).environmentObject(app) }
     }
+}
+
+/// What the "Add snippet" dialog opens with.
+private struct SnippetDraft: Identifiable {
+    let id = UUID()
+    var trigger = ""
 }
 
 private struct AddSnippetSheet: View {
     @EnvironmentObject var app: AppState
     @Environment(\.dismiss) private var dismiss
-    @State private var trigger = ""
+    @State private var trigger: String
     @State private var text = ""
+    @FocusState private var writing: Bool
+
+    init(_ draft: SnippetDraft) { _trigger = State(initialValue: draft.trigger) }
 
     var body: some View {
         DialogShell(title: "Add snippet", confirm: "Add snippet",
@@ -636,7 +605,9 @@ private struct AddSnippetSheet: View {
                 .lineLimit(4...10)
                 .padding(12)
                 .sunken()
+                .focused($writing)
         }
+        .onAppear { writing = !trigger.isEmpty } // the trigger is already filled in
     }
 
     private func add() {
@@ -650,46 +621,37 @@ private struct AddSnippetSheet: View {
 
 // MARK: - List building blocks
 
-/// Header with search and an Add button, then the list, at a comfortable width.
+/// "What you say → what Sotto writes."
+private struct Becomes: View {
+    let from: String
+    let to: String
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(from).foregroundStyle(Color.soft)
+            Icon("becomes", size: 13).foregroundStyle(Color.accent)
+            Text(to)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(from) becomes \(to)")
+    }
+}
+
+/// Title with search and add beside it, then the list, at a comfortable width.
 private struct ListPage<Content: View>: View {
     let title: String
-    let subtitle: String
     @Binding var query: String
     let addTitle: String
     let add: () -> Void
     @ViewBuilder var content: Content
-    @State private var searching = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PageHeader(title, subtitle: subtitle) {
-                Button(addTitle, action: add).buttonStyle(BrandButtonStyle())
+            PageHeader(title) {
+                SearchControl(query: $query)
+                IconButton("add", addTitle, kind: .main, action: add)
             }
-            HStack {
-                Spacer()
-                if searching {
-                    HStack(spacing: 6) {
-                        Icon("search", size: 13).foregroundStyle(.secondary)
-                        TextField("Search", text: $query).textFieldStyle(.plain).font(.app(13.5))
-                    }
-                    .padding(.horizontal, 10)
-                    .frame(width: 220, height: 30)
-                    .sunken()
-                }
-                Button {
-                    searching.toggle()
-                    if !searching { query = "" }
-                } label: {
-                    Icon(searching ? "close" : "search", size: 16).foregroundStyle(.secondary).frame(width: 28, height: 28)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(searching ? "Close search" : "Search")
-            }
-            .padding(.bottom, 12)
             content
         }
-        .frame(maxWidth: 820)
-        .frame(maxWidth: .infinity)
     }
 }
 
@@ -697,33 +659,81 @@ private struct ListRow<Label: View>: View {
     let remove: () -> Void
     @ViewBuilder var label: Label
     @State private var hover = false
+    @Environment(\.roomy) private var roomy
 
     var body: some View {
         HStack(spacing: 12) {
             label
-                .font(.app(14.5))
+                .font(.app(roomy ? 16 : 14))
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            RemoveButton(action: remove).opacity(hover ? 1 : 0)
+            IconButton("trash", "Remove", action: remove).opacity(hover ? 1 : 0)
         }
-        .padding(.horizontal, 20)
-        .frame(minHeight: 52)
-        .background(Color.primary.opacity(hover ? 0.035 : 0))
+        .frame(minHeight: roomy ? 64 : 54)
+        .background(RowHighlight(on: hover))
         .onHover { hover = $0 }
     }
 }
 
-private struct EmptyList: View {
-    let text: String
+private struct NoMatches: View {
+    let query: String
     var body: some View {
-        Card {
-            Text(text)
-                .font(.app(14))
-                .foregroundStyle(.tertiary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, minHeight: 110)
+        VStack(spacing: 14) {
+            Icon("search", size: 34).foregroundStyle(Color.faint)
+            Text("Nothing matches “\(query.trimmed)”").font(.app(14)).foregroundStyle(Color.soft)
         }
+        .frame(maxWidth: .infinity, minHeight: 260)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// An empty list: a few good first entries, one click away.
+private struct Starters<Tiles: View>: View {
+    let title: String
+    @ViewBuilder var tiles: Tiles
+
+    init(_ title: String, @ViewBuilder tiles: () -> Tiles) {
+        self.title = title
+        self.tiles = tiles()
+    }
+
+    var body: some View {
+        PageSection(title) {
+            LazyVGrid(columns: StylePage.columns(3), spacing: 12) { tiles }
+        }
+    }
+}
+
+private struct StarterTile: View {
+    let icon: String
+    let title: String
+    let detail: String
+    let action: () -> Void
+    @State private var hover = false
+    @Environment(\.roomy) private var roomy
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top) {
+                    Icon(icon, size: 22)
+                    Spacer()
+                    Icon("add", size: 16).foregroundStyle(hover ? Color.text : Color.faint)
+                }
+                Spacer(minLength: 16)
+                Text(title).font(.app(16, .semibold))
+                Text(detail).font(.app(13)).foregroundStyle(Color.soft).padding(.top, 2)
+            }
+            .lineLimit(1)
+            .padding(roomy ? 22 : 18)
+            .frame(maxWidth: .infinity, minHeight: roomy ? 164 : 132, alignment: .leading)
+            .lifted()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .animation(.easeOut(duration: 0.15), value: hover)
     }
 }
 
@@ -738,7 +748,7 @@ struct DialogShell<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(title).font(.app(18, .semibold))
+            Text(title).font(.app(16, .semibold))
             content
             HStack {
                 Spacer()
@@ -754,8 +764,9 @@ struct DialogShell<Content: View>: View {
         }
         .padding(24)
         .frame(width: 440)
+        .foregroundStyle(Color.text)
         .background(Color.sheet)
-        .tint(Color.control)
+        .tint(Color.accent)
     }
 }
 
@@ -776,24 +787,6 @@ private extension String {
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
 }
 
-private struct RemoveButton: View {
-    let action: () -> Void
-    @State private var hover = false
-
-    var body: some View {
-        Button(action: action) {
-            Icon("trash", size: 15)
-                .foregroundStyle(hover ? .primary : .tertiary)
-                .frame(width: 28, height: 28)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("Remove")
-        .accessibilityLabel("Remove")
-        .onHover { hover = $0 }
-    }
-}
-
 // MARK: - Setup
 
 struct SetupPage: View {
@@ -802,41 +795,34 @@ struct SetupPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            PageHeader("Setup", subtitle: app.isReady ? "All set." : "\(app.setupTotal) quick steps, then you're talking.")
+            PageHeader("Setup")
 
-            Card(padding: 18) {
-                VStack(spacing: 0) {
-                    step(1, done: app.languagesConfirmed, title: "Languages you speak",
-                         info: "Sotto listens only for these, so your words never come out in a language you don't use. English is ticked; add any others.") {
-                        Button("Choose") { pickingLanguages = true }.buttonStyle(BrandButtonStyle())
-                    }
-                    RowDivider()
-                    step(2, done: app.engineReady, title: "Speech engine",
-                         info: "Turns your voice into text. “On this Mac” is free and needs no account. You can switch any time on the Speech page.") {
-                        EngineStepAction()
-                    }
-                    RowDivider()
-                    step(3, done: app.micGranted, title: "Microphone",
-                         info: "Sotto only listens while you hold the talk key.") {
-                        Button("Allow") { app.requestMicrophone() }.buttonStyle(BrandButtonStyle())
-                    }
-                    RowDivider()
-                    step(4, done: app.accessibilityGranted, title: "Accessibility",
-                         info: "Lets Sotto notice the talk key from any app and paste text where your cursor is.") {
-                        Button("Allow") { Permissions.requestAccessibility() }.buttonStyle(BrandButtonStyle())
-                    }
-                    if app.shortcut.mods.contains(.fn) {
-                        RowDivider()
-                        step(5, done: app.fnReady, title: "fn key",
-                             info: "In Keyboard settings, set “Press 🌐 key to” to “Do Nothing”, so fn doesn't open emoji or dictation. Or pick another talk key in Settings.") {
-                            HStack(spacing: 8) {
-                                Button("Open") { Permissions.openKeyboardSettings() }
-                                Button("Done") { app.fnReady = true }.buttonStyle(BrandButtonStyle())
-                            }
+            ListBox {
+                step(1, done: app.languagesConfirmed, title: "Languages you speak",
+                     info: "Sotto listens only for these, so your words never come out in a language you don't use. English is ticked; add any others.") {
+                    Button("Choose") { pickingLanguages = true }.buttonStyle(BrandButtonStyle())
+                }
+                step(2, done: app.engineReady, title: "Speech engine",
+                     info: "Turns your voice into text. “On this Mac” is free and needs no account. You can switch any time on the Speech page.") {
+                    EngineStepAction()
+                }
+                step(3, done: app.micGranted, title: "Microphone",
+                     info: "Sotto only listens while you hold the talk key.") {
+                    Button("Allow") { app.requestMicrophone() }.buttonStyle(BrandButtonStyle())
+                }
+                step(4, done: app.accessibilityGranted, title: "Accessibility",
+                     info: "Lets Sotto notice the talk key from any app and paste text where your cursor is.") {
+                    Button("Allow") { Permissions.requestAccessibility() }.buttonStyle(BrandButtonStyle())
+                }
+                if app.shortcut.mods.contains(.fn) {
+                    step(5, done: app.fnReady, title: "fn key",
+                         info: "In Keyboard settings, set “Press 🌐 key to” to “Do Nothing”, so fn doesn't open emoji or dictation. Or pick another talk key in Settings.") {
+                        HStack(spacing: 8) {
+                            Button("Open") { Permissions.openKeyboardSettings() }
+                            Button("Done") { app.fnReady = true }.buttonStyle(BrandButtonStyle())
                         }
                     }
                 }
-                .padding(.horizontal, 6)
             }
 
             if app.isReady {
@@ -846,8 +832,8 @@ struct SetupPage: View {
                     Text("anywhere to talk.")
                 }
                 .font(.app(14))
-                .foregroundStyle(.secondary)
-                .padding(.leading, 6)
+                .foregroundStyle(Color.soft)
+                .padding(.top, 14)
             }
         }
         .sheet(isPresented: $pickingLanguages) { LanguagePicker().environmentObject(app) }
@@ -858,22 +844,22 @@ struct SetupPage: View {
         HStack(spacing: 14) {
             ZStack {
                 if done {
-                    Icon("check", size: 22).foregroundStyle(Color.brand)
+                    Icon("check", size: 22).foregroundStyle(Color.accent)
                 } else {
                     Color.clear.sunken(11)
                     Text("\(n)")
-                        .font(.app(11, .semibold))
-                        .foregroundStyle(.secondary)
+                        .font(.app(12, .semibold))
+                        .foregroundStyle(Color.soft)
                 }
             }
             .frame(width: 22, height: 22)
             InfoLabel(title, info: info)
                 .font(.app(14, done ? .regular : .medium))
-                .foregroundStyle(done ? .secondary : .primary)
+                .foregroundStyle(done ? Color.soft : Color.text)
             Spacer()
             if !done { action() }
         }
-        .frame(minHeight: 54)
+        .frame(minHeight: 60)
     }
 }
 

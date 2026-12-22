@@ -16,6 +16,10 @@ final class WindowModel: ObservableObject {
     @Published var showSettings = false
     @Published var settingsSection: SettingsSection = .general
 
+    /// In full screen the title bar is hidden, so its space goes to the page
+    /// and the sidebar button moves next to the logo.
+    @Published var fullScreen = false
+
     func toggleSidebar() { collapsed.toggle() }
 }
 
@@ -27,6 +31,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSToolbarDelegate 
     private static let sidebarItem = NSToolbarItem.Identifier("sotto.sidebar")
 
     func show() {
+        if Welcome.shared.isOpen { return Welcome.shared.bringForward() }
         if window == nil {
             let host = NSHostingController(rootView: MainView().environmentObject(AppState.shared))
             host.sizingOptions = []
@@ -69,9 +74,22 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSToolbarDelegate 
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    var isOpen: Bool { window?.isVisible ?? false }
+
     func windowWillClose(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
     }
+
+    // macOS paints the toolbar as a white strip in full screen. Hide it along
+    // with the menu bar; both slide in when the pointer reaches the top.
+    func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposed: NSApplication.PresentationOptions = [])
+        -> NSApplication.PresentationOptions {
+        [.fullScreen, .autoHideToolbar, .autoHideMenuBar, .autoHideDock]
+    }
+
+    func windowWillEnterFullScreen(_ notification: Notification) { WindowModel.shared.fullScreen = true }
+    func windowWillExitFullScreen(_ notification: Notification) { WindowModel.shared.fullScreen = false }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { WindowModel.shared.fullScreen = false }
 
     @objc private func toggleSidebar() {
         WindowModel.shared.toggleSidebar()
@@ -92,7 +110,8 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSToolbarDelegate 
         item.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "Toggle sidebar")
         item.label = "Sidebar"
         item.toolTip = "Show or hide the sidebar (⌃⌘S)"
-        item.isBordered = true
+        // macOS 26 and later put a round glass bubble behind bordered items; we want the plain icon.
+        if #available(macOS 26, *) { item.isBordered = false } else { item.isBordered = true }
         item.isNavigational = true // sits before the title
         item.target = self
         item.action = #selector(toggleSidebar)
@@ -119,24 +138,14 @@ enum Page: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Icon name (Home shows the logo instead).
-    var icon: String {
-        switch self {
-        case .home: return "sparkles"
-        case .insights: return "insights"
-        case .dictionary: return "book"
-        case .snippets: return "snippet"
-        case .style: return "pen"
-        case .speech: return "microphone"
-        case .setup: return "checklist"
-        case .settings: return "settings"
-        }
-    }
+    var icon: String { self == .speech ? "microphone" : rawValue }
 }
 
 struct MainView: View {
     @EnvironmentObject var app: AppState
     @ObservedObject private var model = WindowModel.shared
+    /// The page panel is wide enough for bigger tiles, text and spacing.
+    @State private var roomy = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -156,22 +165,26 @@ struct MainView: View {
                     case .speech, .settings: SetupPage() // these live in the Settings sheet
                     }
                 }
+                .environment(\.roomy, roomy)
                 .padding(.horizontal, 44)
-                .padding(.top, 36)
-                .padding(.bottom, 44)
-                .frame(maxWidth: 1080, alignment: .topLeading)
+                .padding(.top, roomy ? 56 : 36)
+                .padding(.bottom, roomy ? 64 : 44)
+                // One column for every page, so they all share the same edges.
+                .frame(maxWidth: roomy ? 1180 : 1080, alignment: .topLeading)
                 .frame(maxWidth: .infinity, alignment: .top)
                 .subtleScrollbars()
             }
             .scrollIndicators(.automatic)
+            .onGeometryChange(for: Bool.self) { $0.size.width >= 1160 } action: { roomy = $0 }
             .background(RoundedRectangle(cornerRadius: Radius.container, style: .circular).fill(Color.sheet))
             .clipShape(RoundedRectangle(cornerRadius: Radius.container, style: .circular))
-            .padding(.top, 52)
+            .padding(.top, model.fullScreen ? 10 : 52)
             .padding(.trailing, 10)
             .padding(.bottom, 10)
         }
         .animation(.spring(duration: 0.3, bounce: 0.05), value: model.collapsed)
-        .tint(Color.control) // monochrome controls
+        .foregroundStyle(Color.text)
+        .tint(Color.accent)
         .background(Color.wash)
         .background(VisualEffect().ignoresSafeArea())
         .background {
@@ -214,17 +227,21 @@ private struct Sidebar: View {
         VStack(alignment: compact ? .center : .leading, spacing: 4) {
             HStack(spacing: 9) {
                 SottoMarkShape()
-                    .fill(Color.brand)
+                    .fill(Color.accent)
                     .frame(width: 24, height: 22)
                 if !compact {
                     Text("Sotto").font(.app(22, .semibold))
+                    Spacer(minLength: 0)
+                    if model.fullScreen { sidebarButton }
                 }
             }
+            .frame(minHeight: 30)
             .padding(.leading, compact ? 0 : 12)
-            .padding(.bottom, 26)
+            .padding(.bottom, compact && model.fullScreen ? 6 : 22)
+            if compact && model.fullScreen { sidebarButton.padding(.bottom, 12) }
 
             ForEach([Page.home, .insights, .dictionary, .snippets, .style]) { p in
-                SidebarItem(title: p.title, icon: p.icon, isLogo: p == .home, selected: page == p,
+                SidebarItem(title: p.title, icon: p.icon, selected: page == p,
                             compact: compact) { page = p }
             }
             Spacer()
@@ -232,24 +249,37 @@ private struct Sidebar: View {
                 StatusBlock(page: $page).padding(.bottom, 10)
             }
             Rectangle().fill(Color.line).frame(height: 1).padding(.horizontal, 8).padding(.bottom, 8)
-            SidebarItem(title: "Settings", icon: "settings", isLogo: false, selected: false, compact: compact) {
+            SidebarItem(title: "Settings", icon: "settings", selected: false, compact: compact) {
                 model.settingsSection = .general
                 model.showSettings = true
             }
-            SidebarItem(title: "Help", icon: "help", isLogo: false, selected: false, compact: compact) {
+            SidebarItem(title: "Help", icon: "help", selected: false, compact: compact) {
                 if let url = URL(string: "https://github.com/FikrSam/sotto#readme") { NSWorkspace.shared.open(url) }
             }
         }
         .padding(.horizontal, compact ? 10 : 14)
-        .padding(.top, 64)
+        .padding(.top, model.fullScreen ? 28 : 60)
         .padding(.bottom, 16)
+    }
+
+    private var sidebarButton: some View {
+        IconButton("sidebar", "Show or hide the sidebar (⌃⌘S)", size: 17) { model.toggleSidebar() }
+    }
+}
+
+private struct RoomyKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// True on big windows and in full screen.
+    var roomy: Bool {
+        get { self[RoomyKey.self] }
+        set { self[RoomyKey.self] = newValue }
     }
 }
 
 private struct SidebarItem: View {
     let title: String
     let icon: String
-    let isLogo: Bool
     let selected: Bool
     let compact: Bool
     let action: () -> Void
@@ -258,29 +288,25 @@ private struct SidebarItem: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Group {
-                    if isLogo {
-                        SottoMarkShape().fill(.foreground).frame(width: 17, height: 15)
-                    } else {
-                        Icon(icon, size: 18)
-                    }
-                }
+                Icon(icon, size: 18, filled: selected)
+                    .foregroundStyle(selected ? Color.accent : Color.soft)
                 .frame(width: 20)
                 if !compact {
-                    Text(title).font(.app(14.5))
+                    Text(title).font(.app(14))
                     Spacer(minLength: 0)
                 }
             }
-            .foregroundStyle(selected ? .primary : .secondary)
+            .foregroundStyle(selected ? Color.text : Color.soft)
             .padding(.horizontal, compact ? 0 : 12)
             .frame(width: compact ? 44 : nil, height: 40)
             .frame(maxWidth: compact ? nil : .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: Radius.inner, style: .circular)
-                .fill(Color.primary.opacity(selected ? 0.09 : (hover ? 0.05 : 0))))
+                .fill(Color.soft.opacity(selected ? 0.18 : (hover ? 0.10 : 0))))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(compact ? title : "")
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityLabel(title)
         .onHover { hover = $0 }
     }
@@ -298,14 +324,14 @@ private struct StatusBlock: View {
                     Text("Finish setup").font(.app(13, .semibold))
                     Spacer()
                     Text("\(app.setupTotal - app.setupRemaining) of \(app.setupTotal)")
-                        .font(.app(11.5, .medium))
-                        .foregroundStyle(.secondary)
+                        .font(.app(12, .medium))
+                        .foregroundStyle(Color.soft)
                         .monospacedDigit()
                 }
                 HStack(spacing: 4) {
                     ForEach(0..<app.setupTotal, id: \.self) { i in
                         Capsule()
-                            .fill(i < app.setupTotal - app.setupRemaining ? Color.brand : Color.primary.opacity(0.12))
+                            .fill(i < app.setupTotal - app.setupRemaining ? Color.accent : Color.primary.opacity(0.12))
                             .frame(height: 4)
                     }
                 }
@@ -340,51 +366,17 @@ enum Radius {
     static let inner: CGFloat = 8
 }
 
-// MARK: - Palette
-
-extension Color {
-    private static func adaptive(dark: NSColor, light: NSColor) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
-            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
-        })
-    }
-
-    // Cool monochrome: cool whites and slate greys, no hue. Brand colours come later.
-
-    /// White in dark mode, ink in light mode: the logo's two colours.
-    static let brand = adaptive(dark: NSColor(red: 0.945, green: 0.953, blue: 0.965, alpha: 1),
-                                light: NSColor(red: 0.067, green: 0.075, blue: 0.090, alpha: 1))
-    /// Text on top of `brand`.
-    static let onBrand = adaptive(dark: NSColor(red: 0.067, green: 0.075, blue: 0.090, alpha: 1),
-                                  light: NSColor(red: 0.973, green: 0.978, blue: 0.985, alpha: 1))
-    /// Cool tint over the frosted window.
-    static let wash = adaptive(dark: NSColor(red: 0.075, green: 0.082, blue: 0.095, alpha: 0.66),
-                               light: NSColor(red: 0.925, green: 0.937, blue: 0.953, alpha: 0.74))
-    /// The inset panel pages sit on.
-    static let sheet = adaptive(dark: NSColor(red: 0.110, green: 0.118, blue: 0.130, alpha: 1),
-                                light: NSColor(red: 0.973, green: 0.977, blue: 0.983, alpha: 1))
-    /// Panel.
-    static let card = adaptive(dark: NSColor(red: 0.137, green: 0.145, blue: 0.161, alpha: 0.96),
-                               light: NSColor(red: 0.992, green: 0.994, blue: 0.997, alpha: 0.97))
-    /// A raised tile sitting on a card: a step lighter.
-    static let tile = adaptive(dark: NSColor(red: 0.184, green: 0.192, blue: 0.208, alpha: 1),
-                               light: NSColor(white: 1, alpha: 1))
-    /// A step up from `card`, for fields and chips that sit on a card.
-    static let raised = adaptive(dark: NSColor(white: 1, alpha: 0.07),
-                                 light: NSColor(red: 0.067, green: 0.075, blue: 0.090, alpha: 0.05))
-    static let line = adaptive(dark: NSColor(white: 1, alpha: 0.07),
-                               light: NSColor(red: 0.067, green: 0.075, blue: 0.090, alpha: 0.08))
-    /// Switches, pickers and selections: grey instead of the system's blue.
-    static let control = adaptive(dark: NSColor(white: 0.6, alpha: 1),
-                                  light: NSColor(red: 0.18, green: 0.196, blue: 0.22, alpha: 1))
-}
-
 // MARK: - Type
 
-/// The app's typeface: Open Sans when it's bundled in Resources/Fonts,
-/// otherwise the system font.
+/// The app's typefaces, bundled in Resources/Fonts: Plus Jakarta Sans for
+/// everything you read, Geist Mono for keys and times. Scripts they don't
+/// cover fall back to the system font, as does everything if they're missing.
+///
+/// Sizes: 12 captions, 13 controls and details, 14 body, 16 card titles,
+/// 22 wordmark, 28 page titles and stats, 54 the Insights total. Keep to these.
 enum AppFont {
-    static let family = "Open Sans"
+    static let family = "Plus Jakarta Sans"
+    static let mono = "Geist Mono"
 
     static let available: Bool = {
         let folder = Bundle.main.resourceURL?.appendingPathComponent("Fonts")
@@ -393,7 +385,7 @@ enum AppFont {
         for url in files where ["ttf", "otf"].contains(url.pathExtension.lowercased()) {
             CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
         }
-        return NSFontManager.shared.availableFontFamilies.contains(family)
+        return Set([family, mono]).isSubset(of: NSFontManager.shared.availableFontFamilies)
     }()
 }
 
@@ -401,104 +393,105 @@ extension Font {
     static func app(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
         AppFont.available ? .custom(AppFont.family, size: size).weight(weight) : .system(size: size, weight: weight)
     }
+
+    static func mono(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+        AppFont.available ? .custom(AppFont.mono, size: size).weight(weight)
+            : .system(size: size, weight: weight, design: .monospaced)
+    }
 }
 
 // MARK: - Building blocks
 
 struct PageHeader<Trailing: View>: View {
     let title: String
-    let subtitle: String?
-    let trailing: Trailing
+    @ViewBuilder var trailing: Trailing
+    @Environment(\.roomy) private var roomy
 
-    init(_ title: String, subtitle: String? = nil, @ViewBuilder trailing: () -> Trailing) {
+    init(_ title: String, @ViewBuilder trailing: () -> Trailing) {
         self.title = title
-        self.subtitle = subtitle
         self.trailing = trailing()
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.app(28, .semibold))
-                if let subtitle {
-                    Text(subtitle).font(.app(14)).foregroundStyle(.secondary)
-                }
-            }
+        HStack(spacing: 8) {
+            Text(title).font(.app(roomy ? 34 : 28, .semibold))
             Spacer()
             trailing
         }
-        .padding(.bottom, 24)
-    }
-}
-
-/// Small uppercase heading over a list, e.g. TODAY.
-struct SectionLabel: View {
-    let text: String
-    init(_ text: String) { self.text = text }
-    var body: some View {
-        Text(text.uppercased())
-            .font(.app(12, .semibold))
-            .tracking(1)
-            .foregroundStyle(.secondary)
+        .frame(minHeight: 34)
+        .padding(.bottom, roomy ? 28 : 18)
     }
 }
 
 extension PageHeader where Trailing == EmptyView {
-    init(_ title: String, subtitle: String? = nil) {
-        self.init(title, subtitle: subtitle) { EmptyView() }
-    }
+    init(_ title: String) { self.init(title) { EmptyView() } }
 }
 
-struct Card<Content: View>: View {
-    var padding: CGFloat = 22
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        content
-            .padding(padding)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .lifted()
-    }
-}
-
-/// Small sentence-case heading for a card or section.
-struct CardLabel: View {
-    let text: String
+/// A part of a page: a heading, its content, and space around it. The section
+/// itself is never boxed; a list inside it goes in a `ListBox`.
+struct PageSection<Content: View>: View {
+    let title: String
     var info: String? = nil
-    init(_ text: String, info: String? = nil) {
-        self.text = text
+    @ViewBuilder var content: Content
+    @Environment(\.roomy) private var roomy
+
+    init(_ title: String, info: String? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title
         self.info = info
+        self.content = content()
     }
+
     var body: some View {
-        HStack(spacing: 6) {
-            Text(text)
-                .font(.app(13, .medium))
-                .foregroundStyle(.secondary)
-            if let info { InfoTip(info) }
+        VStack(alignment: .leading, spacing: 14) {
+            InfoLabel(title, info: info)
+                .font(.app(roomy ? 18 : 16, .semibold))
+                .accessibilityAddTraits(.isHeader)
+            content
         }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 }
 
-/// A row inside a settings card.
-struct CardRow<Trailing: View>: View {
+/// A name with its control. The note shows up when you point at the row.
+struct ControlRow<Trailing: View>: View {
     let title: String
     var info: String? = nil
     @ViewBuilder var trailing: Trailing
+    @State private var hover = false
 
     var body: some View {
         HStack {
-            if let info { InfoLabel(title, info: info) } else { Text(title) }
+            InfoLabel(title, info: info, revealed: hover)
             Spacer()
             trailing
         }
         .font(.app(14))
-        .frame(minHeight: 42)
+        .frame(minHeight: 56)
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
     }
 }
 
-struct RowDivider: View {
+/// Holds a list or a set of rows together: a soft fill, no outline, room inside.
+/// Headings, tiles and big numbers sit straight on the page instead.
+struct ListBox<Content: View>: View {
+    @ViewBuilder var content: Content
+    @Environment(\.roomy) private var roomy
     var body: some View {
-        Rectangle().fill(Color.line).frame(height: 1)
+        LazyVStack(spacing: 0) { content }
+            .padding(.horizontal, roomy ? 30 : 24)
+            .padding(.vertical, roomy ? 14 : 10)
+            .lifted()
+    }
+}
+
+/// The soft highlight behind a list row you point at.
+struct RowHighlight: View {
+    let on: Bool
+    var body: some View {
+        RoundedRectangle(cornerRadius: Radius.inner, style: .circular)
+            .fill(Color.soft.opacity(on ? 0.10 : 0))
+            .padding(.horizontal, -14)
     }
 }
 
@@ -512,7 +505,7 @@ struct InfoTip: View {
 
     var body: some View {
         Icon("info", size: 13)
-            .foregroundStyle(.tertiary)
+            .opacity(0.6) // follows its surroundings: it also sits on inverted tiles
             .contentShape(Rectangle())
             .onHover { inside in
                 pending?.cancel()
@@ -539,18 +532,29 @@ struct InfoTip: View {
     }
 }
 
+/// A label with a note. The ⓘ stays out of sight until you point at the label
+/// (or at the row it's in); VoiceOver always reads the note.
 struct InfoLabel: View {
     let title: String
-    let info: String
-    init(_ title: String, info: String) {
+    let info: String?
+    var revealed = false
+    @State private var hover = false
+
+    init(_ title: String, info: String?, revealed: Bool = false) {
         self.title = title
         self.info = info
+        self.revealed = revealed
     }
     var body: some View {
         HStack(spacing: 6) {
             Text(title)
-            InfoTip(info)
+            if let info { InfoTip(info).opacity(hover || revealed ? 1 : 0).accessibilityHidden(true) }
         }
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        .animation(.easeOut(duration: 0.12), value: hover || revealed)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(info ?? "")
     }
 }
 
@@ -558,17 +562,20 @@ struct Keycap: View {
     let label: String
     var size: CGFloat = 13
     var body: some View {
-        Text(label)
-            .font(.app(size, .semibold))
-            .padding(.horizontal, size * 0.65)
+        label.reduce(Text("")) { text, c in
+            // The mono font has no modifier symbols; the system font's are the right size.
+            text + Text(String(c)).font("⌃⌥⇧⌘".contains(c) ? .system(size: size, weight: .medium) : .mono(size, .medium))
+        }
+            .padding(.horizontal, size * 0.55)
             .padding(.vertical, size * 0.25)
-            .lifted(size * 0.35, fill: .tile, depth: 0.25)
+            .lifted(size * 0.35, fill: .tile, shadow: .clear)
     }
 }
 
 /// Wraps children onto new lines, for word chips.
 struct FlowLayout: Layout {
     var spacing: CGFloat = 8
+    var centered = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? .infinity
@@ -588,17 +595,22 @@ struct FlowLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0
-        for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > bounds.width {
-                x = 0
-                y += rowHeight + spacing
-                rowHeight = 0
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        var y = bounds.minY, first = 0
+        while first < subviews.count {
+            var end = first, width: CGFloat = 0, height: CGFloat = 0
+            while end < subviews.count, end == first || width + spacing + sizes[end].width <= bounds.width {
+                width += sizes[end].width + (end == first ? 0 : spacing)
+                height = max(height, sizes[end].height)
+                end += 1
             }
-            view.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
+            var x = bounds.minX + (centered ? (bounds.width - width) / 2 : 0)
+            for i in first..<end {
+                subviews[i].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(sizes[i]))
+                x += sizes[i].width + spacing
+            }
+            y += height + spacing
+            first = end
         }
     }
 }

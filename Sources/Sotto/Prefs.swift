@@ -14,6 +14,14 @@ enum AppTheme: String, CaseIterable, Identifiable {
         }
     }
 
+    var icon: String {
+        switch self {
+        case .system: return "appearance"
+        case .light: return "light"
+        case .dark: return "dark"
+        }
+    }
+
     /// nil follows the Mac's setting.
     var appearance: NSAppearance? {
         switch self {
@@ -55,7 +63,7 @@ enum WritingStyle: String, CaseIterable, Identifiable {
     /// Solar icon name.
     var icon: String {
         switch self {
-        case .clean: return "sparkles"
+        case .clean: return "clean"
         case .message: return "chat"
         case .email: return "mail"
         case .prompt: return "code"
@@ -94,6 +102,7 @@ enum Prefs {
     static let commands = "voiceCommands"
     static let theme = "theme"
     static let whisperSize = "whisperSize"
+    static let welcomed = "welcomed"
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [

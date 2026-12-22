@@ -3,6 +3,9 @@ import AVFoundation
 import Combine
 import OSLog
 import ServiceManagement
+#if DEBUG
+import SwiftUI
+#endif
 import UniformTypeIdentifiers
 
 /// Diagnostics: `log stream --predicate 'subsystem == "app.sotto.mac"'`.
@@ -32,7 +35,8 @@ final class AppState: ObservableObject {
     static let shared = AppState()
 
     @Published var phase: Phase = .idle {
-        didSet { phase == .idle ? pill.hide() : pill.show() }
+        // The welcome shows all this on its own page, so the pill stays out of the way.
+        didSet { phase == .idle || practice != nil ? pill.hide() : pill.show() }
     }
     @Published var level: CGFloat = 0
     /// Words so far, when "Show words while speaking" is on.
@@ -69,7 +73,12 @@ final class AppState: ObservableObject {
     }
 
     /// The chosen provider can transcribe right now.
-    var engineReady: Bool { ready(provider) }
+    var engineReady: Bool {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "perform") { return true }
+        #endif
+        return ready(provider)
+    }
 
     func ready(_ p: Provider) -> Bool {
         if let model = p.localModel { return LocalModels.shared.isInstalled(model) }
@@ -98,6 +107,15 @@ final class AppState: ObservableObject {
     private var targetApp: String?
     /// `--args -demo YES`: sample history for previewing the design. Never saved.
     private var demo = false
+    /// The welcome borrows the talk key: to try it out, or for a first
+    /// dictation that lands on the welcome's own page instead of being pasted.
+    enum Practice {
+        case key
+        case dictation((_ raw: String, _ text: String) -> Void)
+    }
+    private(set) var practice: Practice?
+    @Published private(set) var talkKeyHeld = false
+    private var ear: Timer?
     /// Showing the pill without recording (`--args -pillHold YES`).
     private var previewing = false
 
@@ -140,9 +158,15 @@ final class AppState: ObservableObject {
 
         Task {
             await refreshOnDevice()
-            if !isReady { MainWindowController.shared.show() }
+            // The welcome is for new people; anyone already set up has seen Sotto.
+            if !Prefs.bool(Prefs.welcomed), isReady || !history.isEmpty {
+                UserDefaults.standard.set(true, forKey: Prefs.welcomed)
+            }
+            if !Prefs.bool(Prefs.welcomed) { Welcome.shared.show() }
+            else if !isReady { MainWindowController.shared.show() }
             #if DEBUG
             if UserDefaults.standard.bool(forKey: "pillHold") { previewPill(hold: true) }
+            if UserDefaults.standard.bool(forKey: "welcome") { Welcome.shared.show(replay: true) }
             #endif
         }
     }
@@ -209,6 +233,9 @@ final class AppState: ObservableObject {
         }
         accessibilityGranted = ax
         micGranted = Permissions.microphone == .authorized
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "perform") { accessibilityGranted = true; micGranted = true }
+        #endif
     }
 
     /// Keep the mic open while Sotto runs, for zero-delay starts.
@@ -244,6 +271,8 @@ final class AppState: ObservableObject {
 
     private func keyDown() {
         guard !previewing else { return }
+        talkKeyHeld = true
+        if case .key = practice { return }
         switch phase {
         case .recording(locked: true):
             finish()
@@ -254,7 +283,7 @@ final class AppState: ObservableObject {
             break
         }
         guard engineReady || canFallBack else {
-            MainWindowController.shared.show()
+            if practice == nil { MainWindowController.shared.show() }
             return flash(provider.needsKey ? "Add your \(provider.name) key" : "Download the speech model")
         }
         guard micGranted else {
@@ -266,6 +295,7 @@ final class AppState: ObservableObject {
     }
 
     private func keyUp() {
+        talkKeyHeld = false
         guard case .recording(locked: false) = phase, let pressedAt else { return }
         if Date().timeIntervalSince(pressedAt) >= 0.3 {
             finish()
@@ -285,6 +315,7 @@ final class AppState: ObservableObject {
     }
 
     private func otherKey(_ code: UInt16) {
+        if talkKeyHeld { talkKeyHeld = false }
         guard case .recording(let locked) = phase else { return }
         if code == 53 { // Escape
             cancel()
@@ -319,7 +350,64 @@ final class AppState: ObservableObject {
         }
     }
 
+    #if DEBUG
+    /// `--args -perform YES`: a staged dictation with made-up words, for filming the app.
+    /// Goes through the same states a real one does; no microphone, nothing is typed or saved.
+    func perform(_ raw: String, as text: String, onStart: () -> Void) async {
+        demo = true
+        previewing = true
+        level = 0
+        phase = .recording(locked: false)
+        onStart()
+        let start = Date()
+        meter = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                let t = Date().timeIntervalSince(start)
+                self?.level = min(1, CGFloat(t / 0.5)) * (0.5 + 0.4 * CGFloat(sin(t * 5.3) * sin(t * 1.7)))
+            }
+        }
+        try? await Task.sleep(for: .seconds(0.9))
+        var said = ""
+        for word in raw.split(separator: " ") {
+            said += (said.isEmpty ? "" : " ") + word
+            liveText = said
+            try? await Task.sleep(for: .seconds(word.hasSuffix(",") ? 0.5 : 0.28))
+        }
+        try? await Task.sleep(for: .seconds(0.6))
+        stopMeter()
+        phase = .transcribing
+        try? await Task.sleep(for: .seconds(0.9))
+        liveText = ""
+        phase = .idle
+        previewing = false
+        withAnimation(.spring(duration: 0.5, bounce: 0.1)) { remember(text, raw: raw, seconds: 3.1) }
+    }
+    #endif
+
     // MARK: Recording
+
+    /// Moving on drops a recording that's still going, so words said to the
+    /// welcome are never pasted into another app.
+    func rehearse(_ practice: Practice?) {
+        if case .recording = phase, !previewing { cancel() }
+        self.practice = practice
+    }
+
+    /// Shows how loud it is without recording, so the welcome can react to you.
+    func listen(_ on: Bool) {
+        ear?.invalidate()
+        ear = nil
+        guard on, micGranted, (try? recorder.warmUp()) != nil else {
+            if phase == .idle { level = 0; recorder.cancel() } // lets the mic turn off
+            return
+        }
+        ear = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.level = self.level * 0.55 + self.recorder.level() * 0.45
+            }
+        }
+    }
 
     private func start() {
         messageTask?.cancel()
@@ -333,7 +421,7 @@ final class AppState: ObservableObject {
         peak = 0
         level = 0
         phase = .recording(locked: false)
-        if Prefs.bool(Prefs.sounds) { play("Tink") }
+        Sounds.play(.start)
         meter = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
@@ -411,7 +499,7 @@ final class AppState: ObservableObject {
             try? FileManager.default.removeItem(at: take.url)
             return flash("Didn't catch that")
         }
-        if Prefs.bool(Prefs.sounds) { play("Pop") }
+        Sounds.play(.stop)
         phase = .transcribing
         let quiet = peak < 0.3
         Task { await process(take, quiet: quiet) }
@@ -421,7 +509,9 @@ final class AppState: ObservableObject {
         defer { try? FileManager.default.removeItem(at: take.url) }
         let languages = self.languages
         let main = languages[0]
-        let commands = Prefs.bool(Prefs.commands)
+        var deliver: ((String, String) -> Void)?
+        if case .dictation(let handler) = practice { deliver = handler }
+        let commands = Prefs.bool(Prefs.commands) && deliver == nil
         // Help recognition hear the wake word.
         let vocabulary = commands ? self.vocabulary + ["Sotto"] : self.vocabulary
         // A key click or room noise is loud enough to get here; a voice it isn't.
@@ -443,7 +533,7 @@ final class AppState: ObservableObject {
             } else {
                 raw = try await OnDevice.transcribe(take.url, language: main, vocabulary: vocabulary)
             }
-            raw = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            raw = TextRules.spellOwnName(raw.trimmingCharacters(in: .whitespacesAndNewlines), dictionary)
             log.info("\(self.provider.rawValue): \(raw.count) characters")
             guard !raw.isEmpty, !(quiet && SpeechCheck.isInvented(raw)) else {
                 return flash("Didn't catch that")
@@ -468,7 +558,7 @@ final class AppState: ObservableObject {
             }
             text = TextRules.applySnippets(TextRules.applyCorrections(text, dictionary), snippets)
             phase = .idle
-            Paster.paste(text)
+            if let deliver { deliver(raw, text) } else { Paster.paste(text) }
             remember(text, raw: raw, seconds: take.duration)
         } catch {
             log.error("transcription failed: \(error.localizedDescription)")
@@ -484,12 +574,6 @@ final class AppState: ObservableObject {
             guard !Task.isCancelled, let self, self.phase == .message(message) else { return }
             self.phase = .idle
         }
-    }
-
-    private func play(_ name: String) {
-        guard let sound = NSSound(named: NSSound.Name(name))?.copy() as? NSSound else { return }
-        sound.volume = 0.25
-        sound.play()
     }
 
     // MARK: History & storage
