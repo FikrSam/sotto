@@ -1,4 +1,5 @@
 import Foundation
+import NaturalLanguage
 
 /// A Dictionary entry: a word to spell your way, and optionally what the
 /// speech model tends to write instead ("cooper netties" → "Kubernetes").
@@ -64,6 +65,57 @@ enum TextRules {
             guard let heard = entry.heardAs?.trimmingCharacters(in: .whitespacesAndNewlines), !heard.isEmpty else { continue }
             out = replaceWhole(heard, with: entry.word, in: out)
         }
+        return out
+    }
+
+    /// Speech engines often write "Soto" for "Sotto", and Parakeet takes no
+    /// spelling hints. Leaves it alone where it looks like someone's name
+    /// ("Juan Soto", "de Soto", "Soto Zen") or when "Soto" is in the Dictionary.
+    static func spellOwnName(_ text: String, _ entries: [WordEntry]) -> String {
+        guard !entries.contains(where: { $0.word.range(of: "\\bSoto\\b", options: .regularExpression) != nil }),
+              let regex = try? NSRegularExpression(pattern: "(?<!\\w)Soto(?!\\w)") else { return text }
+        var out = text
+        for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
+            guard let range = Range(match.range, in: text), let target = Range(match.range, in: out) else { continue }
+            if isPartOfName(before: text[..<range.lowerBound], after: text[range.upperBound...]) { continue }
+            out.replaceSubrange(target, with: "Sotto")
+        }
+        return out
+    }
+
+    /// Capitalized or not, these before "Soto" don't make it a surname.
+    private static let plainWords: Set<String> = [
+        "a", "about", "and", "are", "but", "can", "did", "do", "does", "for", "from", "has", "hey", "hi", "i", "if", "in",
+        "is", "my", "ok", "okay", "on", "open", "our", "so", "that", "the", "this", "use", "was", "when", "will", "with", "your",
+    ]
+
+    private static func isPartOfName(before: Substring, after: Substring) -> Bool {
+        if before.last == " " {
+            let previous = before.dropLast().split(whereSeparator: \.isWhitespace).last.map(String.init) ?? ""
+            let word = previous.lowercased()
+            if ["de", "del", "mr.", "mrs.", "ms.", "dr."].contains(word) { return true }
+            if previous.first?.isUppercase == true, previous.last?.isLetter == true, !plainWords.contains(word) { return true }
+        }
+        return after.first == " " && after.dropFirst().first?.isUppercase == true
+            && !after.dropFirst().hasPrefix("I ") && !after.dropFirst().hasPrefix("I'")
+    }
+
+    private static let greetingLine = try! NSRegularExpression(
+        pattern: #"^(?:hi|hello|hey|dear|good (?:morning|afternoon|evening))\b[^,.!?:\n]{0,40}[,.!:]?[ \t]*\n\s*(\p{Ll}[\w’'-]*)"#, options: .caseInsensitive)
+
+    /// "hi Noor,\n\nthanks…" → "Hi Noor,\n\nThanks…". Leaves "iPhone", your own lowercase
+    /// spellings, and German after the greeting, which goes on in lowercase there.
+    static func capitalizeOpening(_ text: String, _ vocabulary: [String]) -> String {
+        var out = text
+        func capitalize(_ range: Range<String.Index>?) {
+            guard let range, out[range].first?.isLowercase == true, !out[range].dropFirst().contains(where: \.isUppercase),
+                  !vocabulary.contains(String(out[range])) else { return }
+            out.replaceSubrange(range, with: out[range].prefix(1).uppercased() + out[range].dropFirst())
+        }
+        // Not an address or a file name: "sotto.app is live".
+        capitalize(out.range(of: #"^\p{Ll}[\w’'-]*(?![\w@/_]|[.:]\S)"#, options: .regularExpression))
+        if let m = greetingLine.firstMatch(in: out, range: NSRange(out.startIndex..., in: out)), let next = Range(m.range(at: 1), in: out),
+           NLLanguageRecognizer.dominantLanguage(for: String(out[next.lowerBound...])) != .german { capitalize(next) }
         return out
     }
 

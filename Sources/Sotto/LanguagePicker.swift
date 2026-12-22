@@ -16,7 +16,7 @@ struct LanguagePicker: View {
         DialogShell(title: "Languages you speak", confirm: "Save", canConfirm: !picked.isEmpty, confirmAction: save) {
             Text("Sotto listens only for these, so your words never come out in a language you don't use.")
                 .font(.app(13))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.soft)
                 .fixedSize(horizontal: false, vertical: true)
 
             FlowLayout(spacing: 6) {
@@ -28,7 +28,7 @@ struct LanguagePicker: View {
             }
             InfoLabel("The first is your main language", info: "Apple's built-in engine listens in your main language only. Parakeet, Whisper and the cloud engines choose among all of these. Click a language to make it your main one.")
                 .font(.app(12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.soft)
 
             DialogField(prompt: "Search languages", text: $search)
 
@@ -92,11 +92,11 @@ struct LanguagePicker: View {
                         .accessibilityLabel("Remove \(name)")
                 }
             }
-            .font(.app(12.5, .medium))
+            .font(.app(12, .medium))
             .padding(.leading, 10)
             .padding(.trailing, removable ? 7 : 10)
             .frame(height: 26)
-            .foregroundStyle(main ? Color.onBrand : .primary)
+            .foregroundStyle(main ? Color.onBrand : Color.text)
             .background(Capsule().fill(main ? Color.brand : Color.well))
         }
     }
@@ -111,9 +111,9 @@ struct LanguagePicker: View {
         var body: some View {
             Button(action: action) {
                 HStack {
-                    Text(name).font(.app(13.5))
+                    Text(name).font(.app(13))
                     Spacer()
-                    if on { Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)) }
+                    if on { Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.accent) }
                 }
                 .padding(.horizontal, 10)
                 .frame(height: 32)

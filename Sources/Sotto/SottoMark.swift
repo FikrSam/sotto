@@ -38,9 +38,3 @@ enum SottoMark {
 struct SottoMarkShape: Shape {
     func path(in rect: CGRect) -> Path { Path(SottoMark.path(in: rect)) }
 }
-
-extension Color {
-    /// The logo's two colours: cool ink and cool white.
-    static let ink = Color(red: 0x11 / 255, green: 0x13 / 255, blue: 0x17 / 255)
-    static let paper = Color(red: 0xF1 / 255, green: 0xF3 / 255, blue: 0xF6 / 255)
-}

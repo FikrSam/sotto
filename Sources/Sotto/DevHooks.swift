@@ -7,10 +7,15 @@ import AVFoundation
 /// Previews:  -page <page>  -demo YES  -appearance light|dark  -pillHold YES
 /// Tests (write a report, then quit):
 ///   -transcribeTest in.wav -transcribeOut out.txt   on-device transcription + Polish
-///   -commandTest in.wav -commandOut out.txt         wake word + command
-///   -recorderTest out.txt [-liveClip in.wav]        pre-roll and live words
+///   -commandTest in.wav -commandOut out.txt         wake word + command [-commandSelection text] [-commandSay text, instead of the clip]
+///   -recorderTest out.txt                           pre-roll
+///   -liveTest in.wav -liveOut out.json              every live words update, with its time
 ///   -modelTest parakeet|whisper -modelIn in.wav -modelOut out.txt [-modelDownload YES]
 ///                                                   downloadable model, timed against Apple
+///   -styleTest in.txt -styleOut out.txt             every line through the clean-up, in every style
+///   -perform YES -stage file                        a staged dictation, for filming
+///   -windowShot out.png                             a picture of the main window
+///   -welcomeShots prefix -welcomeAt 1,3,6 [-welcomeNext 6]  the welcome as the screen shows it
 ///   -silenceTest folder -silenceOut out.txt         every clip through the speech and echo checks
 enum DevHooks {
     /// Downloads (only with -modelDownload YES), then transcribes the clip three
@@ -155,12 +160,14 @@ enum DevHooks {
             Task {
                 var report = ""
                 do {
-                    let raw = try await OnDevice.transcribe(URL(fileURLWithPath: input), language: "en", vocabulary: ["Sotto"])
+                    let raw: String
+                    if let said = UserDefaults.standard.string(forKey: "commandSay") { raw = said }
+                    else { raw = try await OnDevice.transcribe(URL(fileURLWithPath: input), language: "en", vocabulary: ["Sotto"]) }
                     report += "heard: \(raw)\n"
                     if let instruction = Command.instruction(in: raw) {
                         report += "instruction: \(instruction)\n"
                         let edited = try await Command.run(instruction: instruction,
-                                                           selection: "hey can u send me the file asap, thx",
+                                                           selection: UserDefaults.standard.string(forKey: "commandSelection") ?? "hey can u send me the file asap, thx",
                                                            provider: .onDevice, groqKey: "")
                         report += "with selection: \(edited)\n"
                         let written = try await Command.run(instruction: "write a one-line thank you note to Sara",
@@ -173,7 +180,7 @@ enum DevHooks {
             }
             return true
         }
-        // `--args -recorderTest out.txt [-liveClip in.wav]`: checks pre-roll and live words.
+        // `--args -recorderTest out.txt`: checks pre-roll.
         if let output = UserDefaults.standard.string(forKey: "recorderTest") {
             Task { @MainActor in
                 var report = ""
@@ -191,23 +198,134 @@ enum DevHooks {
                     }
                     report += "warm after stop: \(recorder.isWarm)\n"
                 } catch { report += "recorder error: \(error.localizedDescription)\n" }
-
-                if #available(macOS 26, *), let clip = UserDefaults.standard.string(forKey: "liveClip") {
-                    var seen: [String] = []
-                    if let live = await LiveTranscriber.start(language: "en", onText: { seen.append($0) }) {
-                        let file = try? AVAudioFile(forReading: URL(fileURLWithPath: clip),
-                                                    commonFormat: .pcmFormatInt16, interleaved: true)
-                        while let file, let chunk = AVAudioPCMBuffer(pcmFormat: AudioRecorder.format, frameCapacity: 1600),
-                              (try? file.read(into: chunk, frameCount: 1600)) != nil, chunk.frameLength > 0 {
-                            live.feed(chunk)
-                            try? await Task.sleep(for: .milliseconds(100)) // real time
-                        }
-                        try? await Task.sleep(for: .seconds(1.5))
-                        live.stop()
-                        report += "live updates: \(seen.count)\nlive first: \(seen.first ?? "")\nlive last: \(seen.last ?? "")\n"
-                    } else { report += "live: unavailable\n" }
-                }
                 try? report.write(toFile: output, atomically: true, encoding: .utf8)
+                NSApp.terminate(nil)
+            }
+            return true
+        }
+        // `--args -perform YES -over "x y w h" -say raw -stage file`: only the pill, over another
+        // app's window (top-left coordinates). Waits for `file.go`; writes `file` when it's ready.
+        if let over = UserDefaults.standard.string(forKey: "over"), let say = UserDefaults.standard.string(forKey: "say"),
+           let stage = UserDefaults.standard.string(forKey: "stage") {
+            let n = over.split(separator: " ").compactMap { Double($0) }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                func place() {
+                    guard n.count == 4, let pill = NSApp.windows.first(where: { $0 is NSPanel && $0.level == .statusBar }) else { return }
+                    let top = NSScreen.screens[0].frame.maxY
+                    pill.setFrameOrigin(NSPoint(x: n[0] + n[2] / 2 - pill.frame.width / 2, y: top - n[1] - n[3] + 14))
+                    pill.orderFrontRegardless()
+                }
+                AppState.shared.previewPill() // makes the pill's window, so the recorder can find it
+                place()
+                try? await Task.sleep(for: .seconds(5))
+                place()
+                try? "ready".write(toFile: stage, atomically: true, encoding: .utf8)
+                while !FileManager.default.fileExists(atPath: stage + ".go") { try? await Task.sleep(for: .milliseconds(50)) }
+                try? await Task.sleep(for: .seconds(1.5))
+                await AppState.shared.perform(say, as: say) { place() }
+                try? await Task.sleep(for: .seconds(2))
+                NSApp.terminate(nil)
+            }
+        }
+        // `--args -perform YES -stage file`: a short show for filming. Writes where the
+        // window is to `file`, waits for `file.go`, then dictates and looks around.
+        if UserDefaults.standard.bool(forKey: "perform"), UserDefaults.standard.string(forKey: "over") == nil,
+           let stage = UserDefaults.standard.string(forKey: "stage") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                MainWindowController.shared.show()
+                try? await Task.sleep(for: .seconds(1.5))
+                guard let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 800 }), let visible = window.screen?.visibleFrame else { return }
+                window.setFrame(NSRect(x: visible.midX - 584, y: visible.midY - 380, width: 1168, height: 760), display: true)
+                window.ignoresMouseEvents = true // no hover from a passing mouse
+                let f = window.frame, top = NSScreen.screens[0].frame.maxY
+                try? "\(f.minX) \(top - f.maxY) \(f.width) \(f.height)".write(toFile: stage, atomically: true, encoding: .utf8)
+                while !FileManager.default.fileExists(atPath: stage + ".go") { try? await Task.sleep(for: .milliseconds(50)) }
+                try? await Task.sleep(for: .seconds(1.8))
+                await AppState.shared.perform("Um, so let's meet Thursday, uh, at three.", as: "So let's meet Thursday at three.") {
+                    guard let pill = NSApp.windows.first(where: { $0 is NSPanel && $0.level == .statusBar && $0.isVisible }) else { return }
+                    pill.setFrameOrigin(NSPoint(x: f.midX - pill.frame.width / 2, y: f.minY + 14))
+                }
+                try? await Task.sleep(for: .seconds(3.2))
+                WindowModel.shared.page = .insights
+                try? await Task.sleep(for: .seconds(4))
+                WindowModel.shared.page = .home
+                try? await Task.sleep(for: .seconds(4))
+                NSApp.terminate(nil)
+            }
+        }
+        // `--args -styleTest in.txt -styleOut out.txt`: each line through the clean-up, in every style.
+        if let input = UserDefaults.standard.string(forKey: "styleTest"), let output = UserDefaults.standard.string(forKey: "styleOut") {
+            Task {
+                var report = "available: \(OnDevicePolish.isAvailable)\n"
+                for line in ((try? String(contentsOfFile: input, encoding: .utf8)) ?? "").split(separator: "\n") {
+                    report += "\nSAID \(line)\n"
+                    for (style, app) in [(WritingStyle.message, "Messages"), (.email, "Mail"), (.notes, "Notes"), (.prompt, "Claude")] {
+                        for _ in 1...2 {
+                            let text = await Polish.run(String(line), provider: .onDevice, groqKey: "", style: style, vocabulary: [], app: app)
+                            report += "\(style.rawValue): \(text ?? "(kept as said)")\n"
+                        }
+                    }
+                    try? report.write(toFile: output, atomically: true, encoding: .utf8)
+                }
+                try? (report + "DONE").write(toFile: output, atomically: true, encoding: .utf8)
+                await MainActor.run { NSApp.terminate(nil) }
+            }
+        }
+        // `--args -windowShot out.png`: opens the main window, saves a picture of it, then quits.
+        if let path = UserDefaults.standard.string(forKey: "windowShot") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.5))
+                MainWindowController.shared.show()
+                try? await Task.sleep(for: .seconds(2.5))
+                if let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 800 }), let image = Welcome.capture(window) {
+                    try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+                }
+                NSApp.terminate(nil)
+            }
+        }
+        // `--args -welcomeShots path/prefix -welcomeAt 1,3,6`: opens the welcome and saves what
+        // the screen really shows at those seconds, then quits.
+        if let prefix = UserDefaults.standard.string(forKey: "welcomeShots") {
+            let times = (UserDefaults.standard.string(forKey: "welcomeAt") ?? "1,3,4,6").split(separator: ",").compactMap { Double($0) }
+            Task { @MainActor in
+                while !Welcome.shared.isOpen { try? await Task.sleep(for: .milliseconds(50)) }
+                let start = Date()
+                let next = UserDefaults.standard.double(forKey: "welcomeNext") // presses Get started then
+                if next > 0 { Task { @MainActor in try? await Task.sleep(for: .seconds(next)); Welcome.shared.next() } }
+                var shots: [(path: String, image: CGImage)] = [] // saved at the end, so saving never slows the motion
+                for t in times {
+                    try? await Task.sleep(for: .seconds(max(0, t - Date().timeIntervalSince(start))))
+                    if let image = Welcome.shared.capture() { shots.append((String(format: "%@-%.3f.png", prefix, Date().timeIntervalSince(start)), image)) }
+                }
+                for shot in shots {
+                    try? NSBitmapImageRep(cgImage: shot.image).representation(using: .png, properties: [:])?
+                        .write(to: URL(fileURLWithPath: shot.path))
+                }
+                NSApp.terminate(nil)
+            }
+        }
+        // `--args -liveTest in.wav -liveOut out.json`: plays a clip in real time and
+        // records what the pill would be told, and when.
+        if #available(macOS 26, *), let clip = UserDefaults.standard.string(forKey: "liveTest"),
+           let output = UserDefaults.standard.string(forKey: "liveOut") {
+            Task { @MainActor in
+                var seen: [[Any]] = []
+                var start = Date()
+                if let live = await LiveTranscriber.start(language: "en", onText: { seen.append([Date().timeIntervalSince(start), $0]) }) {
+                    let file = try? AVAudioFile(forReading: URL(fileURLWithPath: clip),
+                                                commonFormat: .pcmFormatInt16, interleaved: true)
+                    start = Date()
+                    while let file, let chunk = AVAudioPCMBuffer(pcmFormat: AudioRecorder.format, frameCapacity: 1600),
+                          (try? file.read(into: chunk, frameCount: 1600)) != nil, chunk.frameLength > 0 {
+                        live.feed(chunk)
+                        try? await Task.sleep(for: .milliseconds(100)) // real time
+                    }
+                    try? await Task.sleep(for: .seconds(1.5))
+                    live.stop()
+                }
+                try? JSONSerialization.data(withJSONObject: seen).write(to: URL(fileURLWithPath: output))
                 NSApp.terminate(nil)
             }
             return true

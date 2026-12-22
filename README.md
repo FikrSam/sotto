@@ -95,10 +95,13 @@ Debug builds (`scripts/build.sh debug`) add preview and test launch flags; see
 | `AppStyles.swift` | Per-app styles |
 | `Paster.swift` | Pastes at the cursor, reads the selection, restores your clipboard |
 | `Pill.swift` | The floating waveform pill |
+| `Welcome.swift`, `WelcomeSteps.swift`, `VoiceLine.swift` | The first-run welcome and its animated line |
+| `BeforeAfter.swift` | What you said beside what Sotto wrote |
 | `MainWindow.swift`, `Pages.swift`, `SpeechPage.swift` | The window |
-| `Depth.swift`, `Icon.swift`, `SottoMark.swift` | Raised/sunken surfaces, icons, the logo |
+| `Palette.swift`, `Depth.swift`, `Icon.swift`, `SottoMark.swift` | Colors, surfaces, icons, the logo |
+| `Sounds.swift` | Sotto's sounds, made by `scripts/make-sounds.py` |
 | `Resources/Sotto.icon` | The app icon, layered for light, dark, clear and tinted modes (open in Icon Composer) |
-| `scripts/` | Build and DMG |
+| `scripts/` | Build, DMG and sounds |
 
 Icons are SF Symbols, mapped from Sotto's own names in `Icon.swift`.
 Data lives in `~/Library/Application Support/Sotto`.

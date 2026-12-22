@@ -2,6 +2,26 @@
 
 What's new in each version of Sotto.
 
+## 0.3.0
+
+**A new look, a proper welcome, and voice edits that keep your meaning.**
+
+### New
+- **A welcome that gets you talking.** The first time you open Sotto, it introduces itself, sets up your languages, speech engine and permissions one step at a time, and ends with your first dictation. To see it again, open Settings and play the welcome.
+- **See what Sotto changed.** Your latest dictation on Home shows what you said beside what Sotto wrote, with the words it dropped crossed out.
+- **Your words, as you say them.** With Live words on, each word glides into the pill as you talk. This needs Apple's speech model.
+- **Sotto's own sounds** when it starts and stops listening. You can turn them off in Settings.
+
+### Improved
+- **A new look throughout.** A clean black, white and platinum palette, a new typeface, new icons, and pages with more room to breathe, including in full screen.
+- **A clearer Insights page.** Your last 30 days are drawn like the logo. Point at a day to see its number.
+- **Speech engines sorted by where they run**: on your Mac, free with a key, or paid. New to Sotto? It suggests the best free one for your languages.
+- **Quicker starts** for Dictionary and Snippets, with a few good first entries one click away.
+
+### Fixed
+- **Voice edits keep your meaning.** Asking Sotto to rewrite a message could change who does what: "can you tell Sam I won't make it" might become "may I inform Sam". It now keeps names, dates and who's asking.
+- **Emails start with a capital letter**, and so does the line after the greeting. Chat messages can stay lowercase.
+
 ## 0.2.2
 
 **Clean-up writes what you said, and nothing else.**

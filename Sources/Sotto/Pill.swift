@@ -6,7 +6,7 @@ import SwiftUI
 final class PillController {
     private let panel: NSPanel
     private var visible = false
-    private static let size = NSSize(width: 280, height: 90)
+    private static let size = NSSize(width: 420, height: 90)
 
     init(state: AppState) {
         panel = NSPanel(contentRect: NSRect(origin: .zero, size: Self.size),
@@ -54,51 +54,185 @@ struct PillView: View {
                 HStack(spacing: 10) { content }
                     .padding(.horizontal, 18)
                     .frame(height: 40)
+                    .clipShape(Capsule()) // words never spill out as it closes
                     .background { PillSurface() }
                     .transition(.scale(scale: 0.85).combined(with: .opacity))
             }
         }
-        .frame(width: 280, height: 90)
+        .frame(width: 420, height: 90)
         .environment(\.colorScheme, .dark)
         .animation(.spring(duration: 0.28, bounce: 0.25), value: app.phase)
+        .animation(.smooth(duration: 0.45), value: app.liveText.isEmpty)
+    }
+
+    private static func icon(_ message: String) -> String {
+        switch message {
+        case "Cancelled": return "close"
+        case "Didn't catch that": return "unheard"
+        case "Allow the microphone", "Microphone unavailable": return "microphone"
+        case _ where message.hasPrefix("Add your"): return "key"
+        case "Download the speech model": return "download"
+        default: return "problem"
+        }
     }
 
     @ViewBuilder private var content: some View {
         switch app.phase {
         case .recording(let locked):
             Waveform(level: app.level, thinking: false)
-            if !app.liveText.isEmpty { // only with "Show words while speaking" on
-                Text(app.liveText)
-                    .font(.app(13, .medium))
-                    .foregroundStyle(Color.paper.opacity(0.85))
-                    .lineLimit(1)
-                    .truncationMode(.head)
-                    .frame(maxWidth: 180, alignment: .trailing)
+            if !app.liveText.isEmpty { // only with "Live words" on
+                LiveWords(text: app.liveText)
             }
             if locked {
-                Image(systemName: "lock.fill") // SF Symbol, solid
-                    .font(.app(11, .semibold))
-                    .foregroundStyle(Color.paper.opacity(0.6))
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Color.fixed(Palette.current.bars.middle))
+                    .accessibilityLabel("Hands-free")
             }
         case .transcribing:
             Waveform(level: 0, thinking: true)
         case .message(let text):
-            Text(text)
-                .font(.app(13, .medium))
-                .foregroundStyle(Color.paper)
-                .lineLimit(1)
+            Icon(Self.icon(text), size: 17, weight: .bold).foregroundStyle(Color.fixed(Palette.current.bars.middle))
+            if text != "Cancelled" { // the ✕ says it
+                Text(text)
+                    .font(.app(13, .medium))
+                    .foregroundStyle(Color.fixed(Palette.current.text.dark))
+                    .lineLimit(1)
+            }
         case .idle:
             EmptyView()
         }
     }
 }
 
-/// The pill's body: raised, lit from above. A lighter top, a darker bottom,
-/// a light top edge and a shaded bottom edge, on a tight + a soft shadow.
+/// Where each live word sits. The whole line has one length, and everything on
+/// screen follows from it, so nothing can drift out of step. Apple's recogniser
+/// rewrites words as it goes ("three" becomes "3:30"), so the line never shrinks
+/// for a small correction: earlier words only ever glide left.
+struct WordLine: Equatable {
+    struct Word: Identifiable, Equatable {
+        let id: Int // the same while a word only gains or loses letters
+        let text: String
+        let x: CGFloat
+        let width: CGFloat
+    }
+
+    static let maxWidth: CGFloat = 240
+    static let gap: CGFloat = 4
+    /// Room left by a shorter correction that the next word will fill.
+    private static let slack: CGFloat = 48
+
+    private(set) var words: [Word] = []
+    private(set) var length: CGFloat = 0
+    private var nextID = 0
+
+    /// What shows of the line, and how far it has slid left.
+    var visible: CGFloat { min(length, Self.maxWidth) }
+    var slide: CGFloat { max(0, length - Self.maxWidth) }
+    /// Only words in view, or just out of it, need drawing.
+    var drawn: ArraySlice<Word> { words[(words.firstIndex { $0.x + $0.width > slide - 120 } ?? words.endIndex)...] }
+
+    mutating func update(_ text: String, measure: (String) -> CGFloat = WordLine.measure) {
+        let next = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        var line = Array(zip(words, next).prefix { $0.text == $1 }.map(\.0))
+        for text in next.dropFirst(line.count) {
+            let old = line.count < words.count ? words[line.count] : nil
+            let grown = old.map { $0.text.hasPrefix(text) || text.hasPrefix($0.text) } ?? false
+            if !grown { nextID += 1 }
+            line.append(Word(id: grown ? old!.id : nextID, text: text, x: line.last.map { $0.x + $0.width + Self.gap } ?? 0, width: measure(text)))
+        }
+        words = line
+        let natural = line.last.map { $0.x + $0.width } ?? 0
+        length = length - natural > Self.slack ? natural : max(length, natural)
+    }
+
+    static let font: NSFont = {
+        guard AppFont.available else { return .systemFont(ofSize: 13, weight: .medium) }
+        let medium = NSFontDescriptor(fontAttributes: [.family: AppFont.family, .traits: [NSFontDescriptor.TraitKey.weight: NSFont.Weight.medium]])
+        return NSFont(descriptor: medium, size: 13) ?? .systemFont(ofSize: 13, weight: .medium)
+    }()
+
+    static func measure(_ word: String) -> CGFloat { ceil((word as NSString).size(withAttributes: [.font: font]).width) }
+}
+
+/// Your words as you say them. The pill opens up, each new word sharpens into
+/// place, and the earlier ones glide left, soften, and fade out at the edge. A
+/// corrected word fades out and the new one fades in, on the same spot.
+struct LiveWords: View {
+    let text: String
+    @State private var line = WordLine()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            ForEach(line.drawn) { word in
+                Text(word.text)
+                    .contentTransition(.identity)
+                    .fixedSize()
+                    .opacity(word.id == line.words.last?.id ? 1 : 0.7)
+                    .transition(.asymmetric(insertion: reduceMotion ? .opacity : .arrive,
+                                            removal: .opacity.animation(.easeOut(duration: 0.12))))
+                    .offset(x: word.x)
+            }
+        }
+        .font(Font(WordLine.font as CTFont))
+        .foregroundStyle(Color.fixed(Palette.current.text.dark))
+        .modifier(Strip(length: line.length))
+        .onChange(of: text, initial: true) {
+            withAnimation(.smooth(duration: 0.45)) { line.update(text) }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
+    }
+}
+
+/// Slides the words as one rigid piece. SwiftUI would animate each word on its
+/// own, and they'd drift apart; here every frame places them all from one number.
+private struct Strip: ViewModifier, Animatable {
+    var length: CGFloat
+    var animatableData: CGFloat {
+        get { length }
+        set { length = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let slide = max(0, length - WordLine.maxWidth)
+        content
+            .geometryGroup()
+            .offset(x: -slide)
+            .frame(width: min(max(0, length), WordLine.maxWidth), height: 24, alignment: .leading)
+            .mask {
+                HStack(spacing: 0) {
+                    LinearGradient(colors: [.black.opacity(1 - min(1, slide / 30)), .black], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: 44)
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 16)
+                }
+                .padding(.trailing, -16) // new words emerge from the pill's edge
+            }
+    }
+}
+
+private struct Arriving: ViewModifier {
+    let away: Bool
+    func body(content: Content) -> some View {
+        content.opacity(away ? 0 : 1).blur(radius: away ? 4 : 0)
+    }
+}
+
+private extension AnyTransition {
+    /// Starts a beat late, once the line has made room.
+    static let arrive = AnyTransition.modifier(active: Arriving(away: true), identity: Arriving(away: false))
+        .animation(.easeOut(duration: 0.3).delay(0.08))
+}
+
+/// The pill's body: raised, lit from above. A lighter top, a darker
+/// bottom, a light top edge and a shaded bottom edge, on a tight + a soft shadow.
 private struct PillSurface: View {
     var body: some View {
         Capsule()
-            .fill(LinearGradient(colors: [Color(white: 0.21), Color.ink, Color(white: 0.04)],
+            .fill(LinearGradient(colors: [.fixed(Palette.current.pill.top), .fixed(Palette.current.pill.middle),
+                                          .fixed(Palette.current.pill.bottom)],
                                  startPoint: .top, endPoint: .bottom))
             .overlay {
                 Capsule()
@@ -121,8 +255,8 @@ private struct Waveform: View {
     let thinking: Bool
 
     /// Slightly embossed, to sit on the raised surface.
-    private let ink = LinearGradient(colors: [Color.paper, Color.paper.opacity(0.78)],
-                                     startPoint: .top, endPoint: .bottom)
+    private let paint = LinearGradient(colors: [.fixed(Palette.current.bars.top), .fixed(Palette.current.bars.bottom)],
+                                      startPoint: .top, endPoint: .bottom)
 
     var body: some View {
         TimelineView(.animation) { context in
@@ -130,11 +264,11 @@ private struct Waveform: View {
             HStack(spacing: 2.6) {
                 ForEach(0..<SottoMark.bars.count, id: \.self) { i in
                     Capsule()
-                        .fill(ink)
+                        .fill(paint)
                         .frame(width: 3.5, height: height(i, t))
                 }
                 Circle()
-                    .fill(ink)
+                    .fill(paint)
                     .frame(width: 3.5, height: 3.5)
                     .opacity(thinking ? 0.4 + 0.6 * abs(sin(t * 3)) : 1)
                     .padding(.leading, 1.5)
